@@ -10,11 +10,15 @@ android {
     namespace = "com.macedonga.visor"
 
     defaultConfig {
-        applicationId = "com.macedonga.visor"
+        // Skynet: its own app id, so it installs beside the official Visor and never over it. The code keeps
+        // Visor's package names, so Visor's later fixes still merge in.
+        applicationId = "com.skynet.glasses"
         // A release build takes both from its tag (.github/workflows/release.yml).
         versionCode = providers.environmentVariable("VISOR_VERSION_CODE").orNull?.toInt() ?: 1
         versionName = providers.environmentVariable("VISOR_VERSION_NAME").orNull ?: "0.1"
         buildConfigField("boolean", "TAGGED", providers.environmentVariable("VISOR_VERSION_NAME").isPresent.toString())
+        // Skynet: where it looks for its own updates, "owner/repo"; GitHub Actions sets it.
+        buildConfigField("String", "SKYNET_REPO", "\"${providers.environmentVariable("GITHUB_REPOSITORY").orNull.orEmpty()}\"")
     }
 
     // The release key comes from the environment: the CI's secrets, or a shell that exports the same names.

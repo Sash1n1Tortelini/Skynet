@@ -43,7 +43,8 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
     val newer: StateFlow<Release?> = _newer.asStateFlow()
 
     fun start() {
-        if (loop != null || !BuildConfig.TAGGED) return
+        // Skynet: a build that does not know its own repository has nowhere to look.
+        if (loop != null || !BuildConfig.TAGGED || BuildConfig.SKYNET_REPO.isEmpty()) return
         loop = scope.launch {
             while (true) {
                 if (_enabled.value && System.currentTimeMillis() - prefs.getLong(KEY_CHECKED, 0) > EVERY_MS) check()
@@ -111,7 +112,8 @@ class Updates @Inject constructor(@ApplicationContext private val context: Conte
     }
 
     private companion object {
-        const val LATEST = "https://api.github.com/repos/macedonga/visor/releases/latest"
+        // Skynet: its own fork's releases (GITHUB_REPOSITORY at build time), never Visor's.
+        val LATEST = "https://api.github.com/repos/${BuildConfig.SKYNET_REPO}/releases/latest"
         const val CHANNEL = "updates"
         const val NOTIFICATION_ID = 8
         const val EVERY_MS = 12 * 60 * 60 * 1000L
