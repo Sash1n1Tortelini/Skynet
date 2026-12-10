@@ -1,0 +1,37 @@
+# Changelog
+
+Skynet is a personal fork of [Visor](https://github.com/macedonga/visor) (AGPL-3.0) for Ray-Ban Meta Gen 1 glasses.
+Versions are `X.Y.Z`, or `X.Y.Z-beta.N` for a test build before `X.Y.Z` ([Semantic Versioning](https://semver.org)).
+A tag `vX.Y.Z` or `vX.Y.Z-beta.N` on `main` is the only way an APK is built, only after the tests pass, and only
+if it is newer than every earlier release (rules and tests: `.github/scripts/version.sh`). Each version's section
+below becomes its GitHub release notes.
+
+## [Unreleased]
+
+## [1.0.0-beta.1] - 2026-12-11
+
+First test build for the glasses, based on Visor v3.5.1.
+
+### Added
+- Skynet's own app identity (`com.skynet.glasses`, named Skynet), so it installs beside Visor and never over it.
+- ElevenLabs as the cloud voice: set the speech address to `https://api.elevenlabs.io/v1`. Answers come back as
+  24 kHz audio with the answer's language; the settings list ElevenLabs' Bulgarian-capable models and your voices.
+- Unit tests for Skynet's photo and speech rules (`:core:skynet`), run by GitHub Actions before every build.
+- One GitHub Actions workflow: tests and a full build on every push; on a version tag, a signed release APK with
+  its SHA-256, published only if the tests passed, the tag is on `main`, is newer than the last release and has a
+  section in this changelog.
+- Update checks look at Skynet's own releases, never Visor's.
+
+### Fixed
+- "What am I looking at?" got no photo on Ray-Ban Meta Gen 1: the glasses ignore the photo request (ev73). Skynet
+  now waits 2.5 s for it, then takes the photo with the shutter, as "take a photo" does, and sends its preview
+  JPEG to the model over Bluetooth (no Wi-Fi). Once the request went unanswered, later questions go straight to
+  the shutter. One photo per question. That photo is only for the answer: once its preview is in, it is deleted
+  from the glasses (whatever "keep on glasses" says) and kept out of every import, so nothing lands in the gallery.
+  The conversation history on the phone keeps it with the question.
+- Bulgarian answers were read by the phone's Russian voice, and answers to questions the glasses heard were always
+  read in the glasses' language. Skynet speaks Bulgarian and English only: an answer whose letters are mostly
+  Cyrillic is spoken in Bulgarian, otherwise in English, whoever heard the question.
+
+### Removed
+- Visor's Build and Release workflows, replaced by Skynet's.

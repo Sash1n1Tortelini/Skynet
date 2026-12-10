@@ -1,0 +1,205 @@
+# Skynet's only gate to the phone. Every push and pull request: the tests and a full build of every module.
+# A version tag (v1.2.3) runs the same check first, and only if it passes builds the signed APK and publishes it as a
+# GitHub release with its SHA-256 and its CHANGELOG.md section.
+#
+# Secrets (Settings, Secrets and variables, Actions):
+#   SKYNET_KEYSTORE_BASE64    the PKCS12 release key, base64        (required for a release)
+#   SKYNET_KEYSTORE_PASSWORD  its password                          (required for a release)
+#   SKYNET_KEY_ALIAS          its alias                             (required for a release)
+#   SKYNET_CERT_SHA256        the key's certificate SHA-256, so a release signed with any other key fails
+#   VISOR_META_HW_TOKEN, VISOR_META_AR_TOKEN, VISOR_META_FRL_TOKEN  optional: without them the app cannot log in to
+#                             Meta itself, and is set up by restoring a Visor backup instead.
+name: Skynet
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skynet-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  check:
+    name: Tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Version rules
+        run: bash .github/scripts/version.sh --self-test
+
+      - name: The tag is a valid version with a changelog entry
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          bash .github/scripts/version.sh code "$version" > /dev/null
+          if ! grep -qE "^## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+            echo "error: CHANGELOG.md has no '## [$version] - YYYY-MM-DD' heading" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools platforms;android-37.0
+          log-accepted-android-sdk-licenses: false
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Unit tests
+        run: ./gradlew :core:skynet:test
+
+      - name: Build every module
+        run: ./gradlew :app:assembleDebug
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report-${{ github.sha }}
+          path: core/skynet/build/reports/tests/test/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  release:
+    name: Signed release
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="${GITHUB_REF_NAME#v}"
+          # X.Y.Z or X.Y.Z-beta.N; see .github/scripts/version.sh for the versionCode rule.
+          code=$(bash .github/scripts/version.sh code "$name")
+          # The tag must be on main: nothing reaches the phone that is not in main's history.
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "error: $GITHUB_REF_NAME is not on main" >&2
+            exit 1
+          fi
+          # Strictly newer than every release so far, betas included, so the phone can always install it.
+          for last in $(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName'); do
+            if ! bash .github/scripts/version.sh newer "$name" "${last#v}"; then
+              echo "error: $name is not newer than the earlier release $last" >&2
+              exit 1
+            fi
+          done
+          {
+            echo "name=$name"
+            echo "code=$code"
+            echo "prerelease=$([[ "$name" == *-beta.* ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+          # The release notes are this version's CHANGELOG.md section.
+          awk -v v="$name" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;37.0.0
+          log-accepted-android-sdk-licenses: false
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: Restore the release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SKYNET_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SKYNET_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SKYNET_KEY_ALIAS }}
+          META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
+          META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
+          META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
+        run: |
+          for secret in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS; do
+            if [ -z "${!secret}" ]; then
+              echo "error: the SKYNET_$secret secret is not set" >&2
+              exit 1
+            fi
+          done
+          for secret in META_HW_TOKEN META_AR_TOKEN META_FRL_TOKEN; do
+            if [ -z "${!secret}" ]; then
+              echo "::warning::VISOR_$secret is not set: set Skynet up by restoring a Visor backup"
+            fi
+          done
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/skynet-release.p12"
+
+      - name: Build the release APK
+        env:
+          VISOR_KEYSTORE: ${{ runner.temp }}/skynet-release.p12
+          VISOR_KEYSTORE_PASSWORD: ${{ secrets.SKYNET_KEYSTORE_PASSWORD }}
+          VISOR_KEY_ALIAS: ${{ secrets.SKYNET_KEY_ALIAS }}
+          VISOR_VERSION_NAME: ${{ steps.version.outputs.name }}
+          VISOR_VERSION_CODE: ${{ steps.version.outputs.code }}
+          VISOR_META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
+          VISOR_META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
+          VISOR_META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
+        run: ./gradlew :app:assembleRelease
+
+      - name: Check the signature and name the APK
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          CERT_SHA256: ${{ secrets.SKYNET_CERT_SHA256 }}
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          certs=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk")
+          echo "$certs" | grep "certificate SHA-256"
+          signed=$(echo "$certs" | grep -m1 "certificate SHA-256" | awk -F': ' '{print $2}' | tr -d ': ' | tr 'A-F' 'a-f')
+          expected=$(echo "$CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')
+          if [ -n "$expected" ] && [ "$signed" != "$expected" ]; then
+            echo "error: the APK is signed with $signed, not the Skynet key $expected" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$apk" "dist/skynet-$NAME.apk"
+          (cd dist && sha256sum "skynet-$NAME.apk" > "skynet-$NAME.apk.sha256")
+          cat "dist/skynet-$NAME.apk.sha256"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/skynet-*.apk
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.version.outputs.name }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          flags=(--title "Skynet $NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag)
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "v$NAME" "dist/skynet-$NAME.apk" "dist/skynet-$NAME.apk.sha256" "${flags[@]}"
+
+      - name: Remove the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/skynet-release.p12"
