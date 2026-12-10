@@ -57,6 +57,8 @@ import com.macedonga.visor.core.assistant.Provider
 import com.macedonga.visor.core.assistant.Refusal
 import com.macedonga.visor.core.assistant.SPEECH_LANGUAGES
 import com.macedonga.visor.core.assistant.TtsPath
+import com.macedonga.visor.core.assistant.elevenLabsModels
+import com.macedonga.visor.core.assistant.isElevenLabs
 import com.macedonga.visor.core.assistant.isLiveModelId
 import com.macedonga.visor.core.assistant.listModels
 import com.macedonga.visor.core.assistant.previewSpeech
@@ -154,7 +156,8 @@ fun AssistantSettingsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = 
         delay(350)
         val probe = config.copy(provider = Provider.OPENAI_COMPATIBLE, baseUrl = config.ttsBaseUrl, apiKey = config.ttsApiKey)
         ttsCheck = try {
-            KeyCheck.Works(listModels(probe))
+            // Skynet: ElevenLabs lists its models its own way.
+            KeyCheck.Works(if (isElevenLabs(config.ttsBaseUrl.trim().trimEnd('/'))) elevenLabsModels(config) else listModels(probe))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

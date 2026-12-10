@@ -2,8 +2,6 @@ package com.macedonga.visor.core.assistant
 
 import android.content.Context
 import android.content.res.Resources
-import android.view.textclassifier.TextClassificationManager
-import android.view.textclassifier.TextLanguage
 import com.macedonga.visor.core.assistant.mcp.ToolAction
 import com.macedonga.visor.core.assistant.mcp.ToolResult
 import com.macedonga.visor.core.connection.GlassesConnection
@@ -22,6 +20,8 @@ import com.macedonga.visor.core.session.DataXConnection
 import com.macedonga.visor.core.session.DataXMessage
 import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.core.session.Responder
+import com.macedonga.visor.core.skynet.Photo as SkynetPhoto
+import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -44,8 +44,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -59,6 +61,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -99,6 +102,11 @@ class Assistant(
     private val cameraAction: suspend (CameraAction) -> Boolean,
     /** Apps that answer the questions naming them, through the VDK. */
     private val apps: AppVoices,
+    /**
+     * Skynet: a photo taken the way "take a photo" takes one, for glasses that ignore ev73 (Ray-Ban Meta Gen 1).
+     * The JPEG to look at, or null.
+     */
+    private val shutterPhoto: (suspend () -> ByteArray?)? = null,
 ) : Responder {
 
     // A send on a channel the glasses closed, or after the link went, throws: it is logged, not a crash.
@@ -501,6 +509,8 @@ class Assistant(
         val typedOf = ConcurrentHashMap<String, String>()
         // Each start interaction's MMAI_ONFRAME_KILLSWITCH (field 41), for the photo log.
         val onFrameKillswitch = ConcurrentHashMap<String, Any>()
+        // Skynet: ev73 went unanswered on this link, so later questions go straight to the shutter.
+        @Volatile var ev73Ignored = false
         // Questions typed or handwritten on the Display (ev341): no microphone, so no stream id for the phone's voice.
         val written: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     }
@@ -1882,6 +1892,11 @@ class Assistant(
             val killswitch = l.onFrameKillswitch[interaction]?.let { deep(it) } ?: "absent"
             say("Photo for the question: imageUuid ${present(visual.imageUuid)}, captureHandle ${present(visual.captureHandle)}, " +
                 "inline ${visual.inline?.let { "${it.size} bytes" } ?: "none"}, MMAI_ONFRAME_KILLSWITCH $killswitch")
+            val route = SkynetPhoto.route(visual.glassesCaptured, l.ev73Ignored, shutterPhoto != null)
+            if (route == SkynetPhoto.Route.SHUTTER) {
+                say("Skynet: these glasses ignore ev73; taking the photo with the shutter")
+                return byShutter(waiting)
+            }
             if (!visual.glassesCaptured) {
                 val m0 = l.m0 ?: return null
                 val request = ThriftWriter().bool(1, false).bool(2, true).bool(3, false).str(4, interaction).done()
@@ -1894,15 +1909,49 @@ class Assistant(
             } else {
                 say("The glasses took a photo (${visual.imageUuid.ifEmpty { visual.captureHandle }}); waiting for it")
             }
-            val image = withTimeoutOrNull(PHOTO_WAIT_MS) { waiting.image.await() }
+            // Skynet: with a shutter to fall back on, ev73 gets a short wait, not the whole budget.
+            val wait = if (route == SkynetPhoto.Route.EV73_THEN_SHUTTER) SkynetPhoto.EV73_WAIT_MS else PHOTO_WAIT_MS
+            val image = withTimeoutOrNull(wait) { waiting.image.await() }
             if (image == null) {
-                say("No photo arrived in ${PHOTO_WAIT_MS / 1000} s; during the wait svc53 ${waiting.count("svc53")}, " +
+                say("No photo arrived in ${wait / 1000.0} s; during the wait svc53 ${waiting.count("svc53")}, " +
                     "airship ${waiting.count("airship")}, ev74 ${waiting.count("ev74")}, ev65 ${waiting.count("ev65")}")
+                if (route == SkynetPhoto.Route.EV73_THEN_SHUTTER) {
+                    if (SkynetPhoto.ev73Ignored(waiting.count("ev74"))) l.ev73Ignored = true
+                    return byShutter(waiting)
+                }
             }
             return image
         } finally {
             if (pending === waiting) pending = null
         }
+    }
+
+    /** Skynet: the photo by the shutter, or whatever still lands on svc53 or airship meanwhile. One photo per question. */
+    private suspend fun byShutter(waiting: PendingImage): ByteArray? {
+        val take = shutterPhoto ?: return null
+        val started = System.currentTimeMillis()
+        val image = withTimeoutOrNull(SkynetPhoto.SHUTTER_WAIT_MS) {
+            coroutineScope {
+                val shot = async {
+                    try {
+                        take()?.let(::toModelJpeg)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        say("Skynet: shutter photo failed: ${error.message}")
+                        null
+                    }
+                }
+                // The late answer to ev73 wins if it comes first; the shutter's photo then is only kept on the glasses.
+                select {
+                    shot.onAwait { it }
+                    waiting.image.onAwait { it }
+                }.also { shot.cancel() }
+            }
+        }
+        say(if (image != null) "Skynet: photo by the shutter in ${System.currentTimeMillis() - started} ms, ${image.size / 1000} KB"
+            else "Skynet: no photo by the shutter in ${SkynetPhoto.SHUTTER_WAIT_MS / 1000} s")
+        return image
     }
 
     /** Hand [bytes] to the question waiting for a photo; true once it has one. */
@@ -1935,7 +1984,8 @@ class Assistant(
         val written = l.typedOf.containsKey(interaction) || interaction in l.written
         val c = store.config.value
         val partner = interaction in l.partnerTurns
-        val answerLocale = if (heardAudio) detectedLocale(text, spoken(l)) else spoken(l)
+        // Skynet: the answer's own language, whoever heard the question, so a Bulgarian answer is never read in English.
+        val answerLocale = detectedLocale(text, spoken(l))
         val sameLanguage = answerLocale.language == l.glassesLocale.language
         val ownVoice = c.tts == TtsPath.GLASSES && !l.foreign && c.speechLanguage.isEmpty() && sameLanguage
         if ((text.isEmpty() && partner) || (!l.sessionTurn && (written || ownVoice))) {
@@ -1952,38 +2002,13 @@ class Assistant(
         return packets.sumOf { it.durationUs } / 1000
     }
 
-    /** The language [text] is written in when it clearly differs from [fallback], so a multilingual reply speaks in its own tongue. */
-    private suspend fun detectedLocale(text: String, fallback: Locale): Locale = withContext(Dispatchers.Default) {
-        if (text.isBlank()) return@withContext fallback
-        val scripts = text.codePoints().mapToObj(Character.UnicodeScript::of).toArray()
-        when {
-            scripts.any { it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA } ->
-                return@withContext if (fallback.language == "ja") fallback else Locale.JAPANESE
-            scripts.any { it == Character.UnicodeScript.HANGUL } ->
-                return@withContext if (fallback.language == "ko") fallback else Locale.KOREAN
-            scripts.any { it == Character.UnicodeScript.HAN } ->
-                return@withContext if (fallback.language == "zh") fallback else Locale.SIMPLIFIED_CHINESE
-            scripts.any { it == Character.UnicodeScript.CYRILLIC } ->
-                if (fallback.language !in setOf("ru", "uk")) return@withContext Locale.forLanguageTag("ru-RU")
-            scripts.any { it == Character.UnicodeScript.ARABIC } ->
-                return@withContext if (fallback.language == "ar") fallback else Locale.forLanguageTag("ar-SA")
-            scripts.any { it == Character.UnicodeScript.HEBREW } ->
-                return@withContext if (fallback.language == "he") fallback else Locale.forLanguageTag("he-IL")
-            scripts.any { it == Character.UnicodeScript.DEVANAGARI } ->
-                return@withContext if (fallback.language == "hi") fallback else Locale.forLanguageTag("hi-IN")
-            scripts.any { it == Character.UnicodeScript.THAI } ->
-                return@withContext if (fallback.language == "th") fallback else Locale.forLanguageTag("th-TH")
-            scripts.any { it == Character.UnicodeScript.GREEK } ->
-                return@withContext if (fallback.language == "el") fallback else Locale.forLanguageTag("el-GR")
-        }
-        if (text.length < 12) return@withContext fallback
-        runCatching {
-            val detected = context.getSystemService(TextClassificationManager::class.java)?.textClassifier
-                ?.detectLanguage(TextLanguage.Request.Builder(text).build()) ?: return@withContext fallback
-            if (detected.localeHypothesisCount == 0) return@withContext fallback
-            val top = detected.getLocale(0)
-            if (detected.getConfidenceScore(top) >= 0.75f) top.toLocale() else fallback
-        }.getOrDefault(fallback)
+    /**
+     * Skynet: the language [text] is in, Bulgarian or English only (Speech.language). [fallback] when it has no letters
+     * or is already that language, so a glasses locale such as en-GB keeps its region.
+     */
+    private fun detectedLocale(text: String, fallback: Locale): Locale {
+        val language = SkynetSpeech.language(text) ?: return fallback
+        return if (fallback.language == language) fallback else Locale.forLanguageTag(SkynetSpeech.localeTag(language))
     }
 
     /** The answer as audio: the cloud voice when chosen, and the phone's engine when it fails, never silence. */
@@ -1991,7 +2016,7 @@ class Assistant(
         val c = store.config.value
         if (c.tts == TtsPath.CLOUD) {
             try {
-                val audio = withTimeoutOrNull(CLOUD_SPEECH_WAIT_MS) { cloudSpeech(c, text) }
+                val audio = withTimeoutOrNull(CLOUD_SPEECH_WAIT_MS) { cloudSpeech(c, text, locale.language.ifEmpty { null }) }
                     ?: throw SpeechError("no answer in ${CLOUD_SPEECH_WAIT_MS / 1000} s")
                 say("Speech: ${text.length} characters from ${c.ttsModel}")
                 return voice.encode(audio)

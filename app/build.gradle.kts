@@ -65,6 +65,7 @@ dependencies {
     implementation(project(":core:media"))
     implementation(project(":core:settings"))
     implementation(project(":core:assistant"))
+    implementation(project(":core:skynet"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

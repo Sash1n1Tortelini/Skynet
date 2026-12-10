@@ -1,6 +1,7 @@
 package com.macedonga.visor.core.assistant
 
 import android.util.Base64
+import com.macedonga.visor.core.skynet.Speech
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -26,11 +27,15 @@ private enum class SpeechShape { AUDIO_SPEECH, CHAT_AUDIO }
 
 private val shapes = ConcurrentHashMap<String, SpeechShape>()
 
-/** [text] spoken by the cloud speech service. The first call to an address finds out which shape it answers. */
-suspend fun cloudSpeech(config: AssistantConfig, text: String): SpeechPcm = withContext(Dispatchers.IO) {
+/**
+ * [text] spoken by the cloud speech service. The first call to an address finds out which shape it answers.
+ * [language]: the ISO 639-1 code the answer is in, for services that take one (ElevenLabs).
+ */
+suspend fun cloudSpeech(config: AssistantConfig, text: String, language: String? = null): SpeechPcm = withContext(Dispatchers.IO) {
     val base = config.ttsBaseUrl.trim().trimEnd('/')
     if (base.isEmpty()) throw SpeechError("no speech service is set")
     if (config.ttsModel.isBlank()) throw SpeechError("no speech model is chosen")
+    if (isElevenLabs(base)) return@withContext elevenLabs(config, base, text, language)
     val known = shapes[base]
     for (shape in known?.let(::listOf) ?: SpeechShape.entries) {
         try {
@@ -51,6 +56,7 @@ suspend fun cloudSpeech(config: AssistantConfig, text: String): SpeechPcm = with
 suspend fun speechVoices(config: AssistantConfig): List<String> = withContext(Dispatchers.IO) {
     val base = config.ttsBaseUrl.trim().trimEnd('/')
     if (base.isEmpty()) return@withContext emptyList()
+    if (isElevenLabs(base)) return@withContext elevenLabsVoices(config, base)
     val model = config.ttsModel.takeIf { it.isNotBlank() }?.let { "?model=" + URLEncoder.encode(it, "UTF-8") }.orEmpty()
     val http = URL("$base/audio/voices$model").openConnection() as HttpURLConnection
     try {
@@ -135,3 +141,96 @@ private suspend fun request(config: AssistantConfig, base: String, text: String,
             http.disconnect()
         }
     }
+
+// --- Skynet: ElevenLabs --------------------------------------------------------------------------------------
+
+/** ElevenLabs has its own API, not OpenAI's: base URL https://api.elevenlabs.io/v1, the voice is a voice id. */
+fun isElevenLabs(base: String): Boolean = Speech.isElevenLabs(base)
+
+/** POST text-to-speech/{voice} as raw 16-bit mono PCM, so no decoder is needed. Cancelled with its turn. */
+private suspend fun elevenLabs(config: AssistantConfig, base: String, text: String, language: String?): SpeechPcm {
+    val voice = config.ttsVoice.trim().ifEmpty { throw SpeechError("no ElevenLabs voice id is set") }
+    val url = Speech.elevenLabsSpeechUrl(base, voice)
+    val body = JSONObject().put("text", text).put("model_id", config.ttsModel.trim())
+    if (language != null && Speech.takesLanguageCode(config.ttsModel)) body.put("language_code", language)
+    val bytes = suspendCancellableCoroutine<ByteArray> { call ->
+        val http = URL(url).openConnection() as HttpURLConnection
+        call.invokeOnCancellation { thread { http.disconnect() } }
+        try {
+            http.requestMethod = "POST"
+            http.doOutput = true
+            http.connectTimeout = 8_000
+            http.readTimeout = 20_000
+            // The key goes to the service the wearer typed, never where a redirect points.
+            http.instanceFollowRedirects = false
+            http.setRequestProperty("Content-Type", "application/json")
+            http.setRequestProperty("Accept", "audio/pcm")
+            if (config.ttsApiKey.isNotBlank()) http.setRequestProperty("xi-api-key", config.ttsApiKey.trim())
+            http.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = http.responseCode
+            if (code !in 200..299) {
+                val words = http.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
+                val detail = runCatching { JSONObject(words).get("detail") }.getOrNull()
+                val message = (detail as? JSONObject)?.optString("message")?.ifBlank { null } ?: (detail as? String)
+                throw SpeechError(message ?: words.take(200).ifBlank { "HTTP $code" })
+            }
+            call.resume(http.inputStream.use { it.readBytes() })
+        } catch (error: Exception) {
+            call.resumeWithException(error)
+        } finally {
+            http.disconnect()
+        }
+    }
+    if (bytes.size < 2) throw SpeechError("ElevenLabs sent no audio")
+    return SpeechPcm(Speech.pcm16le(bytes), Speech.ELEVENLABS_RATE)
+}
+
+/** The account's voices as "id", the way the voice field takes them; empty when the key cannot list them. */
+private fun elevenLabsVoices(config: AssistantConfig, base: String): List<String> {
+    val http = URL("$base/voices").openConnection() as HttpURLConnection
+    return try {
+        http.connectTimeout = 8_000
+        http.readTimeout = 10_000
+        http.instanceFollowRedirects = false
+        if (config.ttsApiKey.isNotBlank()) http.setRequestProperty("xi-api-key", config.ttsApiKey.trim())
+        if (http.responseCode !in 200..299) return emptyList()
+        val list = JSONObject(http.inputStream.use { it.readBytes().decodeToString() }).optJSONArray("voices") ?: return emptyList()
+        (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("voice_id")?.takeIf(String::isNotBlank) }.distinct()
+    } catch (_: java.io.IOException) {
+        emptyList()
+    } catch (_: org.json.JSONException) {
+        emptyList()
+    } finally {
+        http.disconnect()
+    }
+}
+
+/**
+ * The ElevenLabs speech models that speak Bulgarian, fastest-listed first, from GET models; asking also proves the key.
+ * Throws [ModelsError] like [listModels], so the settings show a refused key the same way.
+ */
+suspend fun elevenLabsModels(config: AssistantConfig): List<ModelInfo> = withContext(Dispatchers.IO) {
+    val base = config.ttsBaseUrl.trim().trimEnd('/')
+    val http = URL("$base/models").openConnection() as HttpURLConnection
+    try {
+        http.connectTimeout = 8_000
+        http.readTimeout = 10_000
+        http.instanceFollowRedirects = false
+        http.setRequestProperty("xi-api-key", config.ttsApiKey.trim())
+        val code = http.responseCode
+        if (code == 401 || code == 403) throw ModelsError(true, "ElevenLabs refused the key")
+        if (code !in 200..299) throw ModelsError(false, "ElevenLabs answered HTTP $code")
+        val list = JSONArray(http.inputStream.use { it.readBytes().decodeToString() })
+        (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+            .filter { it.optBoolean("can_do_text_to_speech", true) }
+            .filter { m -> m.optJSONArray("languages")?.let { l -> (0 until l.length()).any { l.optJSONObject(it)?.optString("language_id") == "bg" } } ?: true }
+            .map { ModelInfo(it.optString("model_id"), it.optString("name").ifBlank { it.optString("model_id") }, 0) }
+            .filter { it.id.isNotBlank() }
+    } catch (e: java.io.IOException) {
+        throw ModelsError(false, e.message ?: "ElevenLabs could not be reached")
+    } catch (e: org.json.JSONException) {
+        throw ModelsError(false, "ElevenLabs sent a model list this app cannot read")
+    } finally {
+        http.disconnect()
+    }
+}

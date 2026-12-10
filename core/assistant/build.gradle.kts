@@ -11,4 +11,6 @@ dependencies {
     // The photo for a visual question comes over airship.
     implementation(project(":core:media"))
     implementation(libs.okhttp)
+    // Skynet's photo and speech rules, tested on their own.
+    implementation(project(":core:skynet"))
 }

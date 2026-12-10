@@ -294,6 +294,7 @@ object ConnectionModule {
         display = { isDisplayBuild(connection.state.value.info?.build) },
         cameraAction = camera::act,
         apps = kitVoices,
+        shutterPhoto = camera::look,
     )
 
     @Provides

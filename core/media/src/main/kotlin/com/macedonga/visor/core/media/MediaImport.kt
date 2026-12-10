@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -227,6 +228,27 @@ class MediaImport(
 
     // Previews asked for on this Bluetooth session, so a second listing does not ask again.
     private val previewsAsked = Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Skynet: [handle] was taken only for the assistant to look at. It is never imported (the dismissed list keeps it
+     * out of every import), and it is deleted from the glasses whatever "keep on glasses" says; once they confirm,
+     * its preview leaves this phone too.
+     */
+    fun discard(handle: String) {
+        index.dismiss(handle)
+        connection.submit { deleteCapture(it, handle) }
+        say("Skynet: deleting the assistant's photo ${handle.take(8)} from the glasses")
+    }
+
+    /** Skynet: [capture]'s small JPEG over Bluetooth, asked for now unless this phone has it or asked already. */
+    suspend fun previewOf(capture: Capture, timeoutMs: Long): File? {
+        // With one still listed, the smallest is the full HEIC: never that over Bluetooth.
+        if (capture.still == null) return null
+        val id = capture.preview?.id ?: return null
+        _previews.value[id]?.let { return it }
+        if (previewsAsked.add(id)) connection.submit { requestAsset(it, capture.handle, id) }
+        return withTimeoutOrNull(timeoutMs) { previews.map { it[id] }.filterNotNull().first() }
+    }
 
     @Volatile
     private var lastAutoRefresh = 0L
