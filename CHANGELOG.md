@@ -14,6 +14,8 @@ First test build for the glasses, based on Visor v3.5.1.
 
 ### Added
 - Skynet's own app identity (`com.skynet.glasses`, named Skynet), so it installs beside Visor and never over it.
+- Skynet's icon: a red targeting reticle around a glowing eye, for the launcher (every mask shape), themed
+  icons and the status bar. The mark stays inside the middle 46 dp of the 108 dp grid, so no launcher crops it.
 - ElevenLabs as the cloud voice: set the speech address to `https://api.elevenlabs.io/v1`. Answers come back as
   24 kHz audio with the answer's language; the settings list ElevenLabs' Bulgarian-capable models and your voices.
 - Unit tests for Skynet's photo and speech rules (`:core:skynet`), run by GitHub Actions before every build.

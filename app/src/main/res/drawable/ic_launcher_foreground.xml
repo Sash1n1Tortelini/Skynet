@@ -1,21 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The mark from docs/logo/visor.svg: its 256 grid is the middle 60 dp of the 108 dp adaptive grid. -->
+<!--
+  Skynet's mark: a red targeting reticle around a glowing eye. Centred on the 108 dp adaptive grid; everything,
+  strokes included, stays inside the middle 46 dp (32.5 to 75.5), well inside the 66 dp safe zone, so no launcher
+  mask (circle, squircle, rounded square) ever crops it.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M31.03,34.31 L44.86,34.31 L52.83,74.16 L50.95,74.16 Z M76.97,34.31 L63.14,34.31 L55.17,74.16 L57.05,74.16 Z">
+    <!-- Glow behind the eye. -->
+    <path android:pathData="M36,54 a18,18 0 1,0 36,0 a18,18 0 1,0 -36,0">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:type="linear"
-                android:startX="54"
-                android:startY="34.31"
-                android:endX="54"
-                android:endY="74.16"
-                android:startColor="#FFFFFF"
-                android:endColor="#FFD2A1" />
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="54"
+                android:gradientRadius="18"
+                android:startColor="#8CFF2A1A"
+                android:endColor="#00FF2A1A" />
+        </aapt:attr>
+    </path>
+    <!-- Corner brackets: 20 from the centre, 7 long. -->
+    <path
+        android:strokeColor="#FFFF2D1F"
+        android:strokeWidth="3"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:pathData="M34,41 L34,34 L41,34 M74,41 L74,34 L67,34 M34,67 L34,74 L41,74 M74,67 L74,74 L67,74" />
+    <!-- Reticle ring and its four ticks. -->
+    <path
+        android:strokeColor="#FFFF2D1F"
+        android:strokeWidth="2.4"
+        android:pathData="M42.5,54 a11.5,11.5 0 1,0 23,0 a11.5,11.5 0 1,0 -23,0" />
+    <path
+        android:strokeColor="#FFFF2D1F"
+        android:strokeWidth="2.4"
+        android:pathData="M54,38.5 V43 M54,65 V69.5 M38.5,54 H43 M65,54 H69.5" />
+    <!-- The eye. -->
+    <path android:pathData="M48.5,54 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="54"
+                android:gradientRadius="5.5">
+                <item android:offset="0" android:color="#FFFFF1EC" />
+                <item android:offset="0.25" android:color="#FFFF4B2B" />
+                <item android:offset="0.7" android:color="#FFC40F0F" />
+                <item android:offset="1" android:color="#FF5A0505" />
+            </gradient>
         </aapt:attr>
     </path>
 </vector>

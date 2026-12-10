@@ -1,10 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Skynet's mark for themed icons: the foreground's shapes in one colour, without the glow. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M31.03,34.31 L44.86,34.31 L52.83,74.16 L50.95,74.16 Z M76.97,34.31 L63.14,34.31 L55.17,74.16 L57.05,74.16 Z" />
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:pathData="M34,41 L34,34 L41,34 M74,41 L74,34 L67,34 M34,67 L34,74 L41,74 M74,67 L74,74 L67,74" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.4"
+        android:pathData="M42.5,54 a11.5,11.5 0 1,0 23,0 a11.5,11.5 0 1,0 -23,0" />
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.4"
+        android:pathData="M54,38.5 V43 M54,65 V69.5 M38.5,54 H43 M65,54 H69.5" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48.5,54 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0" />
 </vector>
