@@ -6,7 +6,7 @@
 #   SKYNET_KEYSTORE_BASE64    the PKCS12 release key, base64        (required for a release)
 #   SKYNET_KEYSTORE_PASSWORD  its password                          (required for a release)
 #   SKYNET_KEY_ALIAS          its alias                             (required for a release)
-#   SKYNET_CERT_SHA256        the key's certificate SHA-256, so a release signed with any other key fails
+#   SKYNET_CERT_SHA256        the key's certificate SHA-256: a release signed with any other key fails (required)
 #   VISOR_META_HW_TOKEN, VISOR_META_AR_TOKEN, VISOR_META_FRL_TOKEN  optional: without them the app cannot log in to
 #                             Meta itself, and is set up by restoring a Visor backup instead.
 name: Skynet
@@ -35,6 +35,9 @@ jobs:
 
       - name: Version rules
         run: bash .github/scripts/version.sh --self-test
+
+      - name: Signature rules
+        run: bash .github/scripts/cert.sh --self-test
 
       - name: The tag is a valid version with a changelog entry
         if: startsWith(github.ref, 'refs/tags/v')
@@ -138,11 +141,12 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.SKYNET_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.SKYNET_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.SKYNET_KEY_ALIAS }}
+          CERT_SHA256: ${{ secrets.SKYNET_CERT_SHA256 }}
           META_HW_TOKEN: ${{ secrets.VISOR_META_HW_TOKEN }}
           META_AR_TOKEN: ${{ secrets.VISOR_META_AR_TOKEN }}
           META_FRL_TOKEN: ${{ secrets.VISOR_META_FRL_TOKEN }}
         run: |
-          for secret in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS; do
+          for secret in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS CERT_SHA256; do
             if [ -z "${!secret}" ]; then
               echo "error: the SKYNET_$secret secret is not set" >&2
               exit 1
@@ -172,15 +176,10 @@ jobs:
           NAME: ${{ steps.version.outputs.name }}
           CERT_SHA256: ${{ secrets.SKYNET_CERT_SHA256 }}
         run: |
+          set -o pipefail
           apk=app/build/outputs/apk/release/app-release.apk
-          certs=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk")
-          echo "$certs" | grep "certificate SHA-256"
-          signed=$(echo "$certs" | grep -m1 "certificate SHA-256" | awk -F': ' '{print $2}' | tr -d ': ' | tr 'A-F' 'a-f')
-          expected=$(echo "$CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')
-          if [ -n "$expected" ] && [ "$signed" != "$expected" ]; then
-            echo "error: the APK is signed with $signed, not the Skynet key $expected" >&2
-            exit 1
-          fi
+          # Every signer's certificate must be the Skynet key (rules and tests: .github/scripts/cert.sh).
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | bash .github/scripts/cert.sh check "$CERT_SHA256"
           mkdir -p dist
           cp "$apk" "dist/skynet-$NAME.apk"
           (cd dist && sha256sum "skynet-$NAME.apk" > "skynet-$NAME.apk.sha256")

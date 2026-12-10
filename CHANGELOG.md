@@ -8,9 +8,22 @@ below becomes its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - 2026-12-11
+
+First published test build for the glasses: everything listed under 1.0.0-beta.1, plus the fix below.
+
+### Fixed
+- The release step read the wrong word from apksigner's output ("certificate SHA-256 digest" instead of the
+  digest) and stopped 1.0.0-beta.1, although the APK was correctly signed with the Skynet key. The check now
+  takes the digest itself, requires every signer (v1, v2, v3) to be the Skynet key, and has its own self-tests
+  (`.github/scripts/cert.sh`), run on every push.
+
+### Changed
+- `SKYNET_CERT_SHA256` is now required for a release.
+
 ## [1.0.0-beta.1] - 2026-12-11
 
-First test build for the glasses, based on Visor v3.5.1.
+Tagged but never released: its release step stopped (see 1.0.0-beta.2). Based on Visor v3.5.1.
 
 ### Added
 - Skynet's own app identity (`com.skynet.glasses`, named Skynet), so it installs beside Visor and never over it.
