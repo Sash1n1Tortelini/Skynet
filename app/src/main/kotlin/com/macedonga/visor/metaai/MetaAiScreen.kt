@@ -127,7 +127,9 @@ fun MetaAiScreen(onSettings: () -> Unit, onMemories: () -> Unit, onSession: (Str
     // Which conversation the composer would add to: one picked, a new one, or the one still open.
     var continuing by rememberSaveable { mutableStateOf<String?>(null) }
     var fresh by rememberSaveable { mutableStateOf(false) }
-    val open = remember(turns, now) { model.assistant.openConversation() }
+    // Skynet: where the conversation was last pointed, by voice or here, decides it too.
+    val pointer by model.assistant.conversationPointer.collectAsStateWithLifecycle()
+    val open = remember(turns, now, pointer) { model.assistant.openConversation() }
     val target = continuing ?: open.takeUnless { fresh }
     val targetLabel = target?.let { id ->
         turns.lastOrNull { it.conversation == id }?.let { t -> if (t.date == LocalDate.now()) clockTime(t.at) else dayTitle(t.date) + ", " + clockTime(t.at) }
@@ -277,7 +279,8 @@ fun MetaAiScreen(onSettings: () -> Unit, onMemories: () -> Unit, onSession: (Str
                 onLetGo = {
                     haptics.tick(0.4f)
                     continuing = null
-                    fresh = true
+                    // Skynet: no conversation is open now, for the glasses' next question too.
+                    model.assistant.startNewConversation()
                 },
                 onSend = { question ->
                     val conversation = continuing ?: if (fresh) UUID.randomUUID().toString() else null
@@ -317,6 +320,8 @@ fun MetaAiScreen(onSettings: () -> Unit, onMemories: () -> Unit, onSession: (Str
             onContinue = { c ->
                 continuing = c.id
                 fresh = false
+                // Skynet: and the glasses' next question goes on with it too.
+                model.assistant.continueConversation(c.id)
             },
             onDelete = { ids ->
                 haptics.toggle()

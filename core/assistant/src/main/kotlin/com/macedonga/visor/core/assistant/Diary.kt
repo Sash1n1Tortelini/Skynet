@@ -3,6 +3,7 @@ package com.macedonga.visor.core.assistant
 import com.macedonga.visor.core.assistant.mcp.ToolAction
 import com.macedonga.visor.core.connection.objects
 import com.macedonga.visor.core.connection.strings
+import com.macedonga.visor.core.skynet.Talks
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -66,6 +67,8 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
     val audio = File(dir, "audio")
     private val days = File(dir, "days")
     private val memoryFile = File(dir, "memories.json")
+    // Skynet: where the wearer last pointed their conversation.
+    private val pointerFile = File(dir, "conversation.json")
     // One writer at a time: saves share the .tmp file and must land in order.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
@@ -78,6 +81,10 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
 
     private val _memories = MutableStateFlow<List<Memory>>(emptyList())
     val memories: StateFlow<List<Memory>> = _memories.asStateFlow()
+
+    private val _pointer = MutableStateFlow<Talks.Pointer?>(null)
+    /** Skynet: where the wearer last pointed: back to a conversation, or to a clean start. */
+    val pointer: StateFlow<Talks.Pointer?> = _pointer.asStateFlow()
 
     private val dirty = HashSet<LocalDate>()
     private var saving: Job? = null
@@ -146,10 +153,24 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
      */
     fun conversationAt(at: Long, windowMs: Long): String = openConversation(at, windowMs) ?: UUID.randomUUID().toString()
 
-    /** The last conversation, while [at] is within [windowMs] of its last question; null otherwise. */
+    /**
+     * The conversation a question asked [at] continues; null otherwise. Skynet: as the wearer last pointed, when they
+     * did since the last question; else the last conversation while [at] is within [windowMs] of its last question.
+     */
     fun openConversation(at: Long, windowMs: Long): String? {
-        val last = _turns.value.lastOrNull { it.source != TurnSource.LIVE_AI && it.conversation.isNotEmpty() } ?: return null
-        return last.conversation.takeIf { at - last.at in 0..windowMs }
+        val last = _turns.value.lastOrNull { it.source != TurnSource.LIVE_AI && it.conversation.isNotEmpty() }
+        return Talks.open(last?.let { Talks.Last(it.conversation, it.at) }, _pointer.value, at, windowMs)
+    }
+
+    /** Skynet: the next question goes on with [conversation], or starts a clean one when it is null. */
+    fun point(conversation: String?, at: Long = System.currentTimeMillis()) {
+        val p = Talks.Pointer(conversation, at)
+        _pointer.value = p
+        scope.launch {
+            runCatching {
+                write(pointerFile, JSONObject().put("conversation", p.conversation ?: JSONObject.NULL).put("at", p.at).toString())
+            }
+        }
     }
 
     /** The answered turns of [conversation] before [before] (all of them if null), oldest first. */
@@ -246,6 +267,10 @@ class Diary(private val dir: File, legacyTurns: File, legacyPhotos: File) {
             val a = JSONArray(memoryFile.readText())
             a.objects().map { Memory(it.getString("id"), it.getString("text"), it.optLong("at")) }
         }.getOrDefault(emptyList())
+        _pointer.value = runCatching {
+            val o = JSONObject(pointerFile.readText())
+            Talks.Pointer(if (o.isNull("conversation")) null else o.getString("conversation"), o.getLong("at"))
+        }.getOrNull()
     }
 
     /** The old last-30 file and the photos it pointed at in the cache: moved in, each turn its own conversation by time. */

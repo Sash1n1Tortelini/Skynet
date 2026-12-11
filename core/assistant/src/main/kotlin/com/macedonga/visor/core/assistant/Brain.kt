@@ -79,6 +79,8 @@ private class Turn(
     val deep: Boolean = false,
     // Skynet: a piece of writing outside the conversation (a meeting's notes): no tools, and time to read a long text.
     val bare: Boolean = false,
+    // Skynet: the wearer's say over the conversation this question is in.
+    val talk: TalkTools? = null,
 ) {
     val remembered = ArrayList<String>()
     val actions = ArrayList<ToolAction>()
@@ -173,6 +175,7 @@ class Brain(
         fallbackQuestion: String = "",
         byPhrase: Boolean = false,
         deep: Boolean = false,
+        talk: TalkTools? = null,
     ): Reply = withContext(Dispatchers.IO) {
         // With the camera off only a stop goes without the model; the model answers the rest, its camera tools withheld.
         val keyword = if (audio == null && cameraAction != null && audience == Audience.GLASSES) {
@@ -199,13 +202,14 @@ class Brain(
         } catch (_: Exception) {
             Toolbox(emptyList(), "")
         }
-        val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), deep = deep)
+        val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), deep = deep, talk = talk)
         val baseSystem = (if (audience == Audience.PHONE) PHONE_PROMPT else SYSTEM_PROMPT) +
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             (if (audience == Audience.GLASSES) SkynetSpeech.languagePrompt(locale.language) else "") +
             memoryPrompt() +
             phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() +
             (if (canEnd) END_PROMPT else "") +
+            (if (talk != null) TalkTools.PROMPT else "") +
             turn.box.prompt +
             (if ((image != null || capturePhoto != null) && turn.box.tools.isNotEmpty()) PHOTO_PROMPT else "")
         fun systemFor(withAudio: Boolean) = baseSystem +
@@ -396,6 +400,12 @@ class Brain(
         if (name == "forget") {
             return if (diary.forget(input.optString("id")) != null) ToolResult("forgotten", false) else ToolResult("no such fact", true)
         }
+        turn.talk?.run(name, input)?.let { (result, action) ->
+            action?.let(turn.actions::add)
+            // Closing the conversation also ends this listening.
+            if (name == TalkTools.CLOSE && turn.canEnd) turn.ends = true
+            return result
+        }
         (phoneTools.run(name, input) ?: handsetTools.run(name, input) ?: meetingTools?.run(name, input))?.let { (result, action) ->
             action?.let(turn.actions::add)
             return result
@@ -430,6 +440,7 @@ class Brain(
         addAll(phoneTools.tools)
         addAll(handsetTools.tools)
         meetingTools?.let { addAll(it.tools) }
+        turn.talk?.let { addAll(it.tools) }
         turn.box.tools.forEach { add(Triple(it.name, it.help(), it.tool.schema)) }
         turn.glasses?.tools?.forEach { add(Triple(it.short, it.help, it.schema)) }
         // Apps' tools come last; one named like a tool above gets a "_" more, as two apps' tools do.
@@ -978,7 +989,8 @@ class Brain(
             "For a photo to keep, use take_photo instead. At most one camera request per question."
         const val END_HELP = "After each answer the glasses keep listening for another question. Call this when the wearer is " +
             "done: they say no, that's all, thanks, stop or goodbye, or they turn down what you offered. The glasses then " +
-            "stop listening after this answer. Still answer, in a few words."
+            "stop listening after this answer. Still answer, in a few words. This only stops the listening: the " +
+            "conversation stays open for their next \"Hey Meta\"."
         val NO_INPUT: JSONObject get() = JSONObject().put("type", "object").put("properties", JSONObject())
         const val END_PROMPT = " After each answer the glasses keep listening. When the wearer thanks you, says goodbye, " +
             "says they need nothing more or turns down what you offered, call end_conversation and answer in a few words."

@@ -1694,7 +1694,8 @@ class Assistant(
             withTimeout(left) {
                 brain.answer(withoutCustomWake(transcript), speech, pastOf(turn), image, note, glasses = glasses,
                     canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn,
-                    audio = audio, fallbackQuestion = fallbackTranscript, byPhrase = byPhrase, deep = deep)
+                    audio = audio, fallbackQuestion = fallbackTranscript, byPhrase = byPhrase, deep = deep,
+                    talk = TalkTools(diary, turn, ::say))
             }
         } catch (error: Exception) {
             problem = error.why()
@@ -2417,6 +2418,21 @@ class Assistant(
     /** The conversation a question asked now from the app would continue, or null when it would start a new one. */
     fun openConversation(): String? = diary.openConversation(System.currentTimeMillis(), windowMs())
 
+    /** Skynet: where the wearer last pointed their conversation, from the app or by voice. */
+    val conversationPointer get() = diary.pointer
+
+    /** Skynet: the next question, on the glasses or in the app, goes on with [conversation]. */
+    fun continueConversation(conversation: String) {
+        diary.point(conversation)
+        say("Skynet: the next question continues an earlier conversation, picked in the app")
+    }
+
+    /** Skynet: the next question, on the glasses or in the app, starts a clean conversation. */
+    fun startNewConversation() {
+        diary.point(null)
+        say("Skynet: the next question starts a new conversation, as asked in the app")
+    }
+
     private suspend fun answerHere(id: String) {
         val turn = diary.turn(id) ?: return
         val started = System.currentTimeMillis()
@@ -2429,6 +2445,7 @@ class Assistant(
                     turn.question, if (phone) phoneLocale() else locale, pastOf(id), image,
                     if (turn.source == TurnSource.LIVE_AI) liveAiNote() else "", if (phone) Audience.PHONE else Audience.GLASSES,
                     audio = audio,
+                    talk = if (turn.source == TurnSource.LIVE_AI) null else TalkTools(diary, id, ::say),
                 )
             }
             diary.update(id) { it.copy(answer = reply.text, problem = "", remembered = reply.remembered, actions = reply.actions, modelMs = System.currentTimeMillis() - started) }
@@ -2453,7 +2470,9 @@ class Assistant(
         val budget = if (deep) DEEP_BUDGET_MS else ALOUD_BUDGET_MS
         if (deep) say("Skynet: thinking longer on this one, up to ${budget / 1000} s")
         val reply = try {
-            withTimeout(budget) { brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE, deep = deep) }
+            withTimeout(budget) {
+                brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE, deep = deep, talk = TalkTools(diary, interaction, ::say))
+            }
         } catch (error: Exception) {
             problem = if (error is TimeoutCancellationException) "no answer in ${budget / 1000} s" else error.why()
             say("The model did not answer: $problem")
@@ -2557,9 +2576,9 @@ class Assistant(
     /** Into the diary, in the open conversation unless it names its own. */
     private fun record(turn: TurnRecord) {
         if (turn.conversation.isNotEmpty()) return diary.record(turn)
-        // A follow-up continues the open conversation; a new "Hey Meta" only if it comes right after the last turn.
-        val window = if (link?.fresh?.contains(turn.interactionId) == true) minOf(windowMs(), FRESH_WINDOW_MS) else windowMs()
-        diary.record(turn.copy(conversation = diary.conversationAt(turn.at, window)))
+        // Skynet: a follow-up and a new "Hey Meta" alike continue the open conversation, until the wearer closes it,
+        // starts a new one or lets the memory window pass.
+        diary.record(turn.copy(conversation = diary.conversationAt(turn.at, windowMs())))
     }
 
     private fun update(interaction: String, change: (TurnRecord) -> TurnRecord) = diary.update(interaction, change)
@@ -2631,7 +2650,6 @@ class Assistant(
         // ev57 field 11, invocationMethod: 1 for the wake word, 3 for the reply to an answer that asked something, 5 for
         // a question after any other answer.
         val FOLLOW_UP_INVOCATIONS = setOf(3L, 5L)
-        const val FRESH_WINDOW_MS = 2 * 60_000L
         val WAKE_WORD_ONLY = Regex(
             "^((hey|hi|ehi|ei|ok|okay)?[ ,]*(meta|mata|metta|matta|meda)|(хей|хэй|хай|эй)([ ,]+(мета|мэта|метта|мэтта|это|вета))?|мета|мэта|метта|мэтта|вета|всем[ ,]+это)[.!?]*$",
             RegexOption.IGNORE_CASE,

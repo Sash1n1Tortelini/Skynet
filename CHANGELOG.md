@@ -9,6 +9,25 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-11
+
+Conversations you steer: keep one going, close it, start clean, or go back to an earlier one.
+
+### Added
+- By voice: "нов разговор" or "new conversation" starts a clean one with that question; "спри разговора" or "close
+  the conversation" closes it, so the next question starts clean, and the glasses stop listening; "продължи
+  разговора" or "continue the last conversation" goes back to the one before, and "продължи разговора за пицата"
+  ("continue the conversation about the pizza") to the one about that, in any word form. Skynet then gives the model
+  that conversation's last exchanges and the next questions go on with it. If none matches, it names the latest ones
+  so you can pick.
+- In the app, "Continue this conversation" on an earlier conversation now carries the glasses on with it too, and
+  the × on "Continuing" starts the next question clean on the glasses as well as in the app.
+
+### Changed
+- A new "Hey Meta" now continues the open conversation for as long as it stays open (Settings, Meta AI, A
+  conversation stays open: 10 minutes by default), as a follow-up does, instead of only within 2 minutes of the last
+  answer. "Thanks, that's all" still only stops the listening; the conversation stays open for your next question.
+
 ## [1.6.0] - 2026-12-11
 
 A dictaphone for meetings: record with the glasses, then read the transcript and the notes on the phone.
