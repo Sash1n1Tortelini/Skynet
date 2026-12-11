@@ -44,6 +44,7 @@ import com.macedonga.visor.login.NativeLoginPage
 import com.macedonga.visor.media.LiveScreen
 import com.macedonga.visor.media.LiveSettingsScreen
 import com.macedonga.visor.media.MirrorScreen
+import com.macedonga.visor.meetings.MeetingsScreen
 import com.macedonga.visor.metaai.LiveSessionScreen
 import com.macedonga.visor.metaai.MemoriesScreen
 import com.macedonga.visor.metaai.MetaAiScreen
@@ -129,6 +130,9 @@ data object WakeWordKey : NavKey
 data object LiveSettingsKey : NavKey
 
 @Serializable
+data object MeetingsKey : NavKey
+
+@Serializable
 data object LanguageKey : NavKey
 
 @Serializable
@@ -205,6 +209,7 @@ fun VisorNav(opens: Flow<String>, markAtLaunch: Boolean) {
                 MainActivity.OPEN_META_AI -> MetaAiKey
                 MainActivity.OPEN_ACCOUNTS -> AccountsKey
                 MainActivity.OPEN_LIVE -> LiveKey
+                MainActivity.OPEN_MEETINGS -> MeetingsKey
                 else -> return@collect
             }
             if (backStack.lastOrNull() == key) return@collect
@@ -328,6 +333,7 @@ fun VisorNav(opens: Flow<String>, markAtLaunch: Boolean) {
                         )
                     }
                     entry<LiveSettingsKey> { LiveSettingsScreen() }
+                    entry<MeetingsKey> { MeetingsScreen() }
                     entry<MirrorKey> { MirrorScreen() }
                     entry<LanguageKey> { LanguageScreen() }
                     entry<FlagsKey> { FlagsScreen() }

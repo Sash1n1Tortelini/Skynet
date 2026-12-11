@@ -31,6 +31,7 @@ import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.Brain
 import com.macedonga.visor.core.assistant.ChatGptPlan
+import com.macedonga.visor.core.assistant.Dictaphone
 import com.macedonga.visor.core.assistant.Diary
 import com.macedonga.visor.core.assistant.GlassesPhotos
 import com.macedonga.visor.core.assistant.Hearing
@@ -44,6 +45,7 @@ import com.macedonga.visor.core.assistant.mcp.McpHub
 import com.macedonga.visor.core.assistant.mcp.McpStore
 import com.macedonga.visor.core.connection.Captions
 import com.macedonga.visor.core.connection.GlassesConnection
+import com.macedonga.visor.core.connection.GlassesLink
 import com.macedonga.visor.core.connection.GlassesWifi
 import com.macedonga.visor.core.connection.RealSessionHostFactory
 import com.macedonga.visor.core.connection.SVC_PEER_BUILD_INFO
@@ -280,8 +282,13 @@ object ConnectionModule {
         kitTools: KitTools,
         chatGpt: ChatGptPlan,
         line: PhoneLine,
+        dictaphone: Dictaphone,
     ): Assistant = Assistant(
-        context, connection, Voice(context), Brain(config, diary, hub, phone, kitTools, chatGpt, line), config, airship, diary,
+        context, connection, Voice(context),
+        Brain(config, diary, hub, phone, kitTools, chatGpt, line, dictaphone).also { brain ->
+            dictaphone.writer = { transcript, language -> brain.meetingNotes(transcript, language) }
+        },
+        config, airship, diary,
         liveSession = live.wifiSession,
         liveFrame = live::frameNow,
         camera = camera,
@@ -300,6 +307,14 @@ object ConnectionModule {
     @Provides
     @Singleton
     fun glassesPhotos(): GlassesPhotos = GlassesPhotos()
+
+    /** Skynet: the meeting dictaphone, on the glasses' microphone while they are connected over Bluetooth. */
+    @Provides
+    @Singleton
+    fun dictaphone(@ApplicationContext context: Context, connection: GlassesConnection, config: AssistantConfigStore): Dictaphone =
+        Dictaphone(context, File(context.filesDir, "meetings"), config) {
+            (connection.state.value.target?.link as? GlassesLink.Bluetooth)?.address
+        }
 
     @Provides
     @Singleton

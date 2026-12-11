@@ -24,6 +24,8 @@ import com.macedonga.visor.band.BandLink
 import com.macedonga.visor.dat.ManifestSync
 import com.macedonga.visor.core.assistant.Assistant
 import com.macedonga.visor.core.assistant.AssistantConfigStore
+import com.macedonga.visor.core.assistant.Dictaphone
+import com.macedonga.visor.core.assistant.MeetingMic
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.GlassesLink
@@ -111,6 +113,10 @@ class GlassesService : Service() {
     @Inject
     lateinit var assistantConfig: AssistantConfigStore
 
+    // Skynet: a meeting recording shows in the notification, with Stop.
+    @Inject
+    lateinit var dictaphone: Dictaphone
+
     @Inject
     lateinit var log: EventLog
 
@@ -168,6 +174,10 @@ class GlassesService : Service() {
             live.stop()
             return START_STICKY
         }
+        if (intent?.action == ACTION_STOP_MEETING) {
+            dictaphone.stop()
+            return START_STICKY
+        }
 
         // Without Bluetooth there is no link to hold.
         if (!bluetoothAllowed(this)) {
@@ -214,14 +224,16 @@ class GlassesService : Service() {
             media.keepOnGlasses = { keepOnGlasses.on.value }
             notifications = scope.launch {
                 var shown: Shown? = null
-                combine(connection.state, liveNow(), outside.glimpse, ::Triple).collect { (state, now, glimpse) ->
+                combine(connection.state, liveNow(), meetingNow(), outside.glimpse) { state, now, meeting, glimpse ->
+                    state to (meeting ?: now ?: status(state, glimpse))
+                }.collect { (state, shows) ->
                     // The state changes every few seconds; the notification only when what it says does.
-                    val shows: Shown = now ?: status(state, glimpse)
                     if (shows != shown) {
                         shown = shows
                         val n = when (shows) {
                             is Status -> notification(shows)
                             is LiveNow -> liveNotification(shows)
+                            is MeetingOn -> meetingNotification(shows)
                         }
                         posted = n
                         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
@@ -361,6 +373,33 @@ class GlassesService : Service() {
         return builder.build()
     }
 
+    /** Skynet: a meeting being recorded, since when, and whether on the phone's microphone. */
+    private data class MeetingOn(val since: Long, val phone: Boolean) : Shown
+
+    private fun meetingNow() = dictaphone.now.map { now -> now?.let { MeetingOn(it.since, it.mic == MeetingMic.PHONE) } }.distinctUntilChanged()
+
+    /** Skynet: while a meeting records, for how long, on which microphone, a way to the meetings and Stop. */
+    private fun meetingNotification(on: MeetingOn): Notification {
+        val open = Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_MEETINGS)
+        val stop = PendingIntent.getService(this, 5, Intent(this, GlassesService::class.java).setAction(ACTION_STOP_MEETING), PendingIntent.FLAG_IMMUTABLE)
+        val builder = Notification.Builder(this, LIVE_CHANNEL_ID)
+            .setContentTitle(getString(R.string.meeting_notification_title))
+            .setContentText(getString(if (on.phone) R.string.meeting_on_phone_mic else R.string.meeting_on_glasses_mic))
+            .setSmallIcon(R.drawable.ic_stat_visor)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .setContentIntent(PendingIntent.getActivity(this, 6, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .addAction(Notification.Action.Builder(null, getString(R.string.meeting_stop), stop).build())
+            .setWhen(on.since)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+        if (Build.VERSION.SDK_INT >= 36) {
+            builder.setShortCriticalText(getString(R.string.meeting_badge))
+            if (Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) builder.setRequestPromotedOngoing(true)
+        }
+        return builder.build()
+    }
+
     /** The target from the intent, or null to let the store decide. */
     private fun targetFrom(intent: Intent?): GlassesTarget? {
         if (intent == null) return null
@@ -430,6 +469,7 @@ class GlassesService : Service() {
         const val LIVE_CHANNEL_ID = "live"
         const val NOTIFICATION_ID = 1
         const val ACTION_STOP_LIVE = "com.macedonga.visor.action.STOP_LIVE"
+        const val ACTION_STOP_MEETING = "com.macedonga.visor.action.STOP_MEETING"
         const val ACTION_RECONNECT = "com.macedonga.visor.action.RECONNECT"
         const val ACTION_RELOAD = "com.macedonga.visor.action.RELOAD"
         /** Only takes the foreground service's microphone type, now that Visor is in front. */

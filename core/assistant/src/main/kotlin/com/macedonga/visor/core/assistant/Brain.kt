@@ -9,6 +9,7 @@ import com.macedonga.visor.core.assistant.mcp.ToolAction
 import com.macedonga.visor.core.assistant.mcp.ToolResult
 import com.macedonga.visor.core.assistant.mcp.Toolbox
 import com.macedonga.visor.core.connection.objects
+import com.macedonga.visor.core.skynet.Meeting as SkynetMeeting
 import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.net.HttpURLConnection
 import java.net.URL
@@ -76,6 +77,8 @@ private class Turn(
     val apps: List<AppTool> = emptyList(),
     // Skynet: the wearer asked for a longer think on this question.
     val deep: Boolean = false,
+    // Skynet: a piece of writing outside the conversation (a meeting's notes): no tools, and time to read a long text.
+    val bare: Boolean = false,
 ) {
     val remembered = ArrayList<String>()
     val actions = ArrayList<ToolAction>()
@@ -129,10 +132,13 @@ enum class CameraAction(val tool: String, val title: String, val help: String, v
 /** The model behind the assistant. The conversation comes with each question, from the diary; tools from [hub], [phone] and [handset]. */
 class Brain(
     private val store: AssistantConfigStore, private val diary: Diary, private val hub: McpHub, phone: Phone, private val appTools: AppTools,
-    private val chatGpt: ChatGptPlan, handset: Handset,
+    private val chatGpt: ChatGptPlan, handset: Handset, meetings: Dictaphone? = null,
 ) {
     private val phoneTools = PhoneTools(phone)
     private val handsetTools = HandsetTools(handset) { messaging }
+
+    // Skynet: the dictaphone's tools, when there is one.
+    private val meetingTools = meetings?.let(::MeetingTools)
 
     /** The phone's notifications, for the message tools; the assistant sets it. */
     @Volatile
@@ -198,7 +204,7 @@ class Brain(
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             (if (audience == Audience.GLASSES) SkynetSpeech.languagePrompt(locale.language) else "") +
             memoryPrompt() +
-            phoneTools.prompt + handsetTools.prompt +
+            phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() +
             (if (canEnd) END_PROMPT else "") +
             turn.box.prompt +
             (if ((image != null || capturePhoto != null) && turn.box.tools.isNotEmpty()) PHOTO_PROMPT else "")
@@ -256,6 +262,12 @@ class Brain(
         write(c, c.linesModel.ifBlank { c.model }, system, exchanges, 300)
     }
 
+    /** Skynet: a recorded meeting's notes from its [transcript], in [language] ("bg" or "en"); a longer think, no tools. */
+    suspend fun meetingNotes(transcript: String, language: String): String = withContext(Dispatchers.IO) {
+        val c = ready()
+        write(c, c.model, SkynetMeeting.notesPrompt(language), transcript, MEETING_NOTES_TOKENS, Turn(Toolbox(emptyList(), ""), deep = true, bare = true))
+    }
+
     /** The instructions, tool declarations and runner a live audio-to-audio session shares with text answers. */
     internal suspend fun liveTools(
         locale: Locale,
@@ -281,7 +293,7 @@ class Brain(
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             SkynetSpeech.languagePrompt(locale.language) +
             memoryPrompt() +
-            phoneTools.prompt + handsetTools.prompt +
+            phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() +
             box.prompt +
             (if ((hasCamera || capturePhoto != null) && box.tools.isNotEmpty()) PHOTO_PROMPT else "") +
             (if (note.isNotBlank()) " $note" else "") +
@@ -324,10 +336,10 @@ class Brain(
         }
     }
 
-    private suspend fun write(c: AssistantConfig, model: String, system: String, text: String, tokens: Int): String = when (c.provider) {
-        Provider.CLAUDE -> claude(c, model.ifBlank { DEFAULT_CLAUDE_MODEL }, system, emptyList(), text, null, tokens, false, null)
-        Provider.CHATGPT -> responses(c, model.ifBlank { c.answerModel }, system, emptyList(), text, null, null, tokens, false, null)
-        else -> openAi(c, model, system, emptyList(), text, null, null, tokens, null)
+    private suspend fun write(c: AssistantConfig, model: String, system: String, text: String, tokens: Int, turn: Turn? = null): String = when (c.provider) {
+        Provider.CLAUDE -> claude(c, model.ifBlank { DEFAULT_CLAUDE_MODEL }, system, emptyList(), text, null, tokens, false, turn)
+        Provider.CHATGPT -> responses(c, model.ifBlank { c.answerModel }, system, emptyList(), text, null, null, tokens, false, turn)
+        else -> openAi(c, model, system, emptyList(), text, null, null, tokens, turn)
     }.trim().also { check(it.isNotEmpty()) { "the model gave an empty answer" } }
 
     /** What the model knows of the wearer, and how to keep it. */
@@ -384,7 +396,7 @@ class Brain(
         if (name == "forget") {
             return if (diary.forget(input.optString("id")) != null) ToolResult("forgotten", false) else ToolResult("no such fact", true)
         }
-        (phoneTools.run(name, input) ?: handsetTools.run(name, input))?.let { (result, action) ->
+        (phoneTools.run(name, input) ?: handsetTools.run(name, input) ?: meetingTools?.run(name, input))?.let { (result, action) ->
             action?.let(turn.actions::add)
             return result
         }
@@ -409,7 +421,7 @@ class Brain(
     private fun cameraTools(c: AssistantConfig) = CameraAction.entries.filter { c.vision || it == CameraAction.STOP_RECORDING }
 
     /** Every tool [turn] offers the model, as name, help and input schema, in the order it sees them. */
-    private fun specs(c: AssistantConfig, turn: Turn): List<Triple<String, String, JSONObject>> = buildList {
+    private fun specs(c: AssistantConfig, turn: Turn): List<Triple<String, String, JSONObject>> = if (turn.bare) emptyList() else buildList {
         add(Triple("remember", REMEMBER_HELP, schema("fact", FACT_HELP)))
         add(Triple("forget", FORGET_HELP, schema("id", "The fact's id.")))
         if (turn.canEnd) add(Triple(END_TOOL, END_HELP, NO_INPUT))
@@ -417,6 +429,7 @@ class Brain(
         if (turn.cameraAction != null) cameraTools(c).forEach { add(Triple(it.tool, it.help, NO_INPUT)) }
         addAll(phoneTools.tools)
         addAll(handsetTools.tools)
+        meetingTools?.let { addAll(it.tools) }
         turn.box.tools.forEach { add(Triple(it.name, it.help(), it.tool.schema)) }
         turn.glasses?.tools?.forEach { add(Triple(it.short, it.help, it.schema)) }
         // Apps' tools come last; one named like a tool above gets a "_" more, as two apps' tools do.
@@ -740,7 +753,7 @@ class Brain(
     private fun thinking(turn: Turn?): Int = if (turn?.deep == true) DEEP_THINKING_TOKENS else THINKING_TOKENS
 
     /** How long one request may take to answer, longer for a longer think. */
-    private fun readMs(turn: Turn?): Int = if (turn?.deep == true) DEEP_READ_MS else READ_MS
+    private fun readMs(turn: Turn?): Int = if (turn?.bare == true) NOTES_READ_MS else if (turn?.deep == true) DEEP_READ_MS else READ_MS
 
     /** What a server refused (a model's reasoning setting, the plan's namespaces), left out until Visor restarts. */
     private val refused = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -937,6 +950,9 @@ class Brain(
         const val DEEP_THINKING_TOKENS = 16_000
         const val READ_MS = 45_000
         const val DEEP_READ_MS = 120_000
+        // Skynet: a meeting's notes read an hour of talk and think it over.
+        const val NOTES_READ_MS = 300_000
+        const val MEETING_NOTES_TOKENS = 3_000
         const val PHONE_TOKENS = 900
         const val SYSTEM_PROMPT =
             "You are Skynet, the voice assistant in a pair of Meta smart glasses, run by the wearer's own app, Skynet. " +

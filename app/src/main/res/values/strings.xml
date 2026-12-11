@@ -1310,4 +1310,42 @@
     <string name="toolkit_ready_sub">Apps can use your glasses\' screen and motion now.</string>
     <string name="app_language">App language</string>
     <string name="app_language_system">Phone\'s language</string>
+    <!-- Skynet: the meeting dictaphone. -->
+    <string name="topic_meetings">Meetings</string>
+    <string name="meetings_title">Meetings</string>
+    <string name="meeting_record">Record a meeting</string>
+    <string name="meeting_stop">Stop</string>
+    <string name="meeting_waiting">Waiting for sound from the microphone…</string>
+    <string name="meeting_on_glasses_mic">On the glasses\' microphones</string>
+    <string name="meeting_on_phone_mic">On the phone\'s microphone</string>
+    <string name="meeting_mic">Microphone</string>
+    <string name="meeting_mic_glasses">Glasses</string>
+    <string name="meeting_mic_phone">Phone</string>
+    <string name="meeting_mic_denied">Skynet needs the microphone permission to record.</string>
+    <string name="meeting_about">Only the microphones, never the camera. If the glasses give no sound, the phone\'s microphone records instead. Nothing is transcribed while it records: when you stop, ElevenLabs writes the transcript and your AI model the notes. You can also say \"Hey Meta, record this meeting\" and \"stop the recording\".</string>
+    <string name="meetings_recorded">Recorded</string>
+    <string name="meetings_none">No meetings yet.</string>
+    <string name="meeting_stage_recording">Recording…</string>
+    <string name="meeting_stage_transcribing">Transcribing…</string>
+    <string name="meeting_stage_writing">Writing notes…</string>
+    <string name="meeting_stage_failed">Failed</string>
+    <string name="meeting_notes">Notes</string>
+    <string name="meeting_transcript">Transcript</string>
+    <string name="meeting_no_notes">No notes yet.</string>
+    <string name="meeting_no_transcript">No transcript yet.</string>
+    <string name="meeting_share">Share</string>
+    <string name="meeting_save">Save to Downloads</string>
+    <string name="meeting_saved">Saved in Download/Skynet: %1$s and its text</string>
+    <string name="meeting_retry">Try again</string>
+    <string name="meeting_delete">Delete</string>
+    <string name="meeting_delete_title">Delete this meeting?</string>
+    <string name="meeting_delete_text">Its recording, transcript and notes go from Skynet. Copies saved in Download stay.</string>
+    <string name="meeting_notification_title">Recording a meeting</string>
+    <string name="meeting_badge">REC</string>
+    <string name="sum_meeting_recording">Recording now</string>
+    <string name="sum_meetings_none">Dictaphone for meetings</string>
+    <plurals name="sum_meetings">
+        <item quantity="one">%d meeting</item>
+        <item quantity="other">%d meetings</item>
+    </plurals>
 </resources>

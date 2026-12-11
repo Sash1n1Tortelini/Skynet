@@ -9,6 +9,26 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-11
+
+A dictaphone for meetings: record with the glasses, then read the transcript and the notes on the phone.
+
+### Added
+- Meetings (Settings, next to Meta AI): Record a meeting records with the glasses' microphones, as a Bluetooth
+  headset, never the camera. If no sound comes from the glasses within 8 s, the phone's microphone records instead,
+  and the page and the notification say which one is in use; you can also choose the phone's from the start. The
+  recording is kept on the phone as it goes, so a crash loses at most the last second.
+- Nothing is transcribed while it records. When you stop, from the page, the notification or by voice, ElevenLabs
+  speech-to-text writes the transcript with the voices told apart ("Speaker 1", "Говорител 1") and times, and your AI
+  model then writes the notes in the meeting's language, Bulgarian or English: a title, a summary, the decisions, the
+  action items and the open questions. Each meeting keeps its recording, transcript and notes; Share sends the text,
+  Save to Downloads saves it and the recording in Download/Skynet, and the text of every finished meeting is saved
+  there on its own. A meeting that failed, or was cut off when Skynet closed, can be tried again from where it
+  stopped.
+- By voice: "Hey Meta, record this meeting" starts recording a few seconds after the answer, "stop the recording"
+  ends it, and "what did we decide in the meeting?" reads the latest notes. Whether the glasses still hear "Hey Meta"
+  while their microphone is a headset is to be found out; Stop in the notification always works.
+
 ## [1.5.0] - 2026-12-11
 
 Conversations in Bulgarian, without "Hey Meta" before every question.

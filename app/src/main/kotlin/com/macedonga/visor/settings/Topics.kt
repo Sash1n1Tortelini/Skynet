@@ -24,6 +24,8 @@ enum class Topic(val title: Int, val icon: ImageVector, val sections: List<Pair<
         ),
     ),
     LANGUAGE(R.string.topic_language, VisorIcons.Globe, listOf(null to listOf("tts_speak_speed"))),
+    // Skynet: the dictaphone, all Skynet's own.
+    MEETINGS(R.string.topic_meetings, VisorIcons.Mic),
     NOTIFICATIONS(
         R.string.topic_notifications, VisorIcons.Bell,
         listOf(
@@ -93,7 +95,7 @@ enum class Topic(val title: Int, val icon: ImageVector, val sections: List<Pair<
     companion object {
         /** The main page's cards. */
         val CARDS = listOf(
-            listOf(META_AI, LANGUAGE),
+            listOf(META_AI, LANGUAGE, MEETINGS),
             listOf(NOTIFICATIONS, CONTROLS, BAND, SOUND, HEARING, WEAR),
             listOf(CAMERA, PHOTOS, LIVE),
             listOf(PRIVACY, PHONE),

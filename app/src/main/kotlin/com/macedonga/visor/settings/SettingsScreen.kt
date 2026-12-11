@@ -101,6 +101,7 @@ import com.macedonga.visor.GlassesKey
 import com.macedonga.visor.IntegrationsKey
 import com.macedonga.visor.LanguageKey
 import com.macedonga.visor.LiveSettingsKey
+import com.macedonga.visor.MeetingsKey
 import com.macedonga.visor.MemoriesKey
 import com.macedonga.visor.NotifyAppsKey
 import com.macedonga.visor.OnboardingKey
@@ -118,6 +119,7 @@ import com.macedonga.visor.connection.GLASSES_CAMERA_KEYS
 import com.macedonga.visor.connection.WebApps
 import com.macedonga.visor.core.assistant.AssistantConfig
 import com.macedonga.visor.core.assistant.AssistantConfigStore
+import com.macedonga.visor.core.assistant.Dictaphone
 import com.macedonga.visor.core.assistant.Hearing
 import com.macedonga.visor.core.assistant.TtsPath
 import com.macedonga.visor.core.connection.GlassesConnection
@@ -203,6 +205,7 @@ class SettingsViewModel @Inject constructor(
     val kitNetwork: KitNetwork,
     val media: MediaImport,
     val webApps: WebApps,
+    val dictaphone: Dictaphone,
 ) : ViewModel()
 
 /** Settings: the lit pair on the stage, and a sheet with search, pinned tiles and topics that folds the stage as it scrolls. */
@@ -361,6 +364,7 @@ fun placeOf(topic: Topic): NavKey = when (topic) {
     Topic.META_AI -> AssistantSettingsKey
     Topic.LANGUAGE -> LanguageKey
     Topic.LIVE -> LiveSettingsKey
+    Topic.MEETINGS -> MeetingsKey
     Topic.PHONE -> PhoneAccessKey
     else -> TopicKey(topic.name)
 }
@@ -724,6 +728,15 @@ private fun summary(topic: Topic, model: SettingsViewModel, state: SettingsState
             true -> stringResource(R.string.sum_location_on)
             false -> stringResource(R.string.sum_location_off)
             null -> ""
+        }
+        Topic.MEETINGS -> {
+            val recording by model.dictaphone.now.collectAsStateWithLifecycle()
+            val meetings by model.dictaphone.meetings.collectAsStateWithLifecycle()
+            when {
+                recording != null -> stringResource(R.string.sum_meeting_recording)
+                meetings.isEmpty() -> stringResource(R.string.sum_meetings_none)
+                else -> pluralStringResource(R.plurals.sum_meetings, meetings.size, meetings.size)
+            }
         }
         Topic.PHONE -> {
             val missing by rememberOnResume { missingNeeds(context).size }
