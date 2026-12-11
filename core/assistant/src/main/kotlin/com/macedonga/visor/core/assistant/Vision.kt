@@ -2,8 +2,13 @@ package com.macedonga.visor.core.assistant
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
 import android.media.ExifInterface
+import com.macedonga.visor.core.skynet.Looks as SkynetLooks
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -68,6 +73,21 @@ internal fun toModelJpeg(bytes: ByteArray, maxSide: Int = 1568): ByteArray? {
     val sized = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true) else bitmap
     val out = ByteArrayOutputStream()
     sized.compress(Bitmap.CompressFormat.JPEG, 85, out)
+    return out.toByteArray()
+}
+
+/** Skynet: [jpegs], a clip's photos, side by side from first to last as one JPEG for the model; null if none decodes. */
+internal fun filmstrip(jpegs: List<ByteArray>, maxSide: Int = 1568): ByteArray? {
+    val frames = jpegs.mapNotNull { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+    if (frames.isEmpty()) return null
+    val strip = SkynetLooks.strip(frames.map { it.width to it.height }, maxSide)
+    val picture = Bitmap.createBitmap(strip.width, strip.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(picture)
+    canvas.drawColor(Color.BLACK)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    frames.zip(strip.frames).forEach { (frame, at) -> canvas.drawBitmap(frame, null, Rect(at.x, 0, at.x + at.width, strip.height), paint) }
+    val out = ByteArrayOutputStream()
+    picture.compress(Bitmap.CompressFormat.JPEG, 85, out)
     return out.toByteArray()
 }
 

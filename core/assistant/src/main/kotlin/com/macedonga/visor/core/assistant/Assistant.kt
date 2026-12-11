@@ -20,6 +20,7 @@ import com.macedonga.visor.core.session.DataXConnection
 import com.macedonga.visor.core.session.DataXMessage
 import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.core.session.Responder
+import com.macedonga.visor.core.skynet.Looks as SkynetLooks
 import com.macedonga.visor.core.skynet.Photo as SkynetPhoto
 import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.io.ByteArrayOutputStream
@@ -33,7 +34,9 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -1644,10 +1647,16 @@ class Assistant(
             check(!needsCamera || store.config.value.vision) { "camera use is disabled" }
             check(link === l && interaction !in l.closed && l.partnerCanAnswer(interaction)) { "the glasses closed this question" }
         }
-        val capturePhoto: (suspend () -> ByteArray?)? = if ((partner || audio != null) && store.config.value.vision && !visualQuestion) {
+        // Skynet: also when a photo came with the question, so the model can look again when it is not clear. A later
+        // photo is a new one: the glasses' own, or one that came inside the request, is the first only.
+        var shots = if (image != null) 1 else 0
+        // Set with the answer's deadline below: a photo after one was already tried needs more time than a question has.
+        var onSlow: () -> Unit = {}
+        val capturePhoto: (suspend () -> ByteArray?)? = if ((partner || audio != null || visualQuestion) && store.config.value.vision && live == null) {
             {
                 checkCameraTurn()
-                photo(l, interaction, visual).also { captured ->
+                if (visualQuestion || shots > 0) onSlow()
+                photo(l, interaction, if (shots++ == 0) visual else Visual.NONE).also { captured ->
                     checkCameraTurn()
                     if (captured != null) keepPhoto(turn, captured)
                 }
@@ -1685,17 +1694,28 @@ class Assistant(
         val deep = interaction !in l.partnerTurns && SkynetSpeech.thinkHarder(transcript.ifBlank { fallbackTranscript })
         if (deep) say("Skynet: thinking longer on this one, up to ${DEEP_BUDGET_MS / 1000} s")
         val waiting = scope.launch { holdOn(l, interaction) }
+        // Skynet: a second look or a clip moves the deadline on, as "think harder" does; should the glasses give up
+        // meanwhile, the answer plays over Bluetooth.
+        val slow = AtomicBoolean(false)
         val reply = try {
             // The glasses give up after their processing timeout; speech and streaming need the last seconds of it.
             val budget = if (deep) DEEP_BUDGET_MS else (processingTimeoutS() ?: FACTORY_PROCESSING_S) * 1000 - DELIVERY_MS
             // Skynet: from when the question was asked, so time spent hearing it is not given twice.
             val asked = l.askedAt.remove(interaction) ?: started
             val left = (budget - (System.currentTimeMillis() - asked)).coerceAtLeast(MIN_MODEL_MS)
-            withTimeout(left) {
+            val deadline = AtomicLong(System.currentTimeMillis() + left)
+            val slowLook = {
+                if (!slow.getAndSet(true)) {
+                    deadline.updateAndGet { maxOf(it, asked + SkynetLooks.SLOW_BUDGET_MS) }
+                    say("Skynet: looking again; the answer gets up to ${SkynetLooks.SLOW_BUDGET_MS / 1000} s from the question")
+                }
+            }
+            onSlow = slowLook
+            beforeDeadline(deadline) {
                 brain.answer(withoutCustomWake(transcript), speech, pastOf(turn), image, note, glasses = glasses,
                     canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn,
                     audio = audio, fallbackQuestion = fallbackTranscript, byPhrase = byPhrase, deep = deep,
-                    talk = TalkTools(diary, turn, ::say))
+                    talk = TalkTools(diary, turn, ::say), slowLook = slowLook)
             }
         } catch (error: Exception) {
             problem = error.why()
@@ -1712,9 +1732,9 @@ class Assistant(
         if (problem.isNotEmpty()) say("The model did not answer: $problem")
         if (interaction in l.closed || (interaction in l.partnerTurns && (link !== l || !l.partnerCanAnswer(interaction)))) {
             waiting.cancel()
-            val aloud = deep && text.isNotBlank() && problem.isEmpty()
+            val aloud = (deep || slow.get()) && text.isNotBlank() && problem.isEmpty()
             say(
-                if (aloud) "The glasses closed this turn before the longer think was done (${modelMs / 1000} s); the answer plays over Bluetooth"
+                if (aloud) "The glasses closed this turn before the longer answer was done (${modelMs / 1000} s); the answer plays over Bluetooth"
                 else "The glasses closed this turn before the answer was ready (${modelMs / 1000} s); not sending it",
             )
             // A turn whose every action worked and that has nothing to say lost nothing to the close.
@@ -1747,6 +1767,18 @@ class Assistant(
             waiting.cancel()
             setPhase(l, AssistantPhase.LISTENING)
         }
+    }
+
+    /** Skynet: [block]'s result, or a failure once [deadline], which may move later meanwhile, has passed. */
+    private suspend fun <T : Any> beforeDeadline(deadline: AtomicLong, block: suspend () -> T): T = coroutineScope {
+        val work = async { block() }
+        while (true) {
+            val left = deadline.get() - System.currentTimeMillis()
+            if (left <= 0) break
+            withTimeoutOrNull(left) { work.await() }?.let { return@coroutineScope it }
+        }
+        work.cancel()
+        throw IllegalStateException("no answer in the time the question had")
     }
 
     /**

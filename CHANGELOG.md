@@ -9,6 +9,22 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-11
+
+Smarter looking: a photo first, another when it is not clear, a short clip only when a photo cannot show it.
+
+### Added
+- When the photo that came with a question is too blurry or dark, or does not show what you asked about, the model
+  now takes another one by itself, up to two more per question. If that still is not enough, it tells you in a few
+  words how to help (come closer, hold still, more light) and to ask again.
+- For something a photo cannot show, such as which way a car or bus is going, a light that blinks or a screen that
+  changes, the model can watch for a few seconds: three photos one after another, sent as one picture from first to
+  last. The glasses cannot send video to the phone quickly, so this is the short clip, and it is used only when
+  needed.
+- Another look or a clip takes longer than the glasses usually wait for an answer, so such an answer gets up to 45
+  seconds from the question, as "think harder" does. Should the glasses give up meanwhile, it plays over Bluetooth
+  instead of being lost.
+
 ## [1.7.0] - 2026-12-11
 
 Conversations you steer: keep one going, close it, start clean, or go back to an earlier one.

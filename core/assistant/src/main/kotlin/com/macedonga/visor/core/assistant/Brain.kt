@@ -9,6 +9,7 @@ import com.macedonga.visor.core.assistant.mcp.ToolAction
 import com.macedonga.visor.core.assistant.mcp.ToolResult
 import com.macedonga.visor.core.assistant.mcp.Toolbox
 import com.macedonga.visor.core.connection.objects
+import com.macedonga.visor.core.skynet.Looks as SkynetLooks
 import com.macedonga.visor.core.skynet.Meeting as SkynetMeeting
 import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.net.HttpURLConnection
@@ -81,6 +82,9 @@ private class Turn(
     val bare: Boolean = false,
     // Skynet: the wearer's say over the conversation this question is in.
     val talk: TalkTools? = null,
+    // Skynet: a clip can be taken for this question, and what to do when a look takes longer than a question has.
+    val canClip: Boolean = false,
+    val slowLook: (() -> Unit)? = null,
 ) {
     val remembered = ArrayList<String>()
     val actions = ArrayList<ToolAction>()
@@ -88,6 +92,10 @@ private class Turn(
     val appNames = HashMap<String, AppTool>()
     var ends = false
     var cameraRequested = false
+    // Skynet: photos taken for this question, a clip taken, and a camera command made, which a look may not follow.
+    var looks = 0
+    var clipped = false
+    var cameraActed = false
     // A tool ran: asking again would run it twice.
     var toolsRan = false
 }
@@ -176,6 +184,7 @@ class Brain(
         byPhrase: Boolean = false,
         deep: Boolean = false,
         talk: TalkTools? = null,
+        slowLook: (() -> Unit)? = null,
     ): Reply = withContext(Dispatchers.IO) {
         // With the camera off only a stop goes without the model; the model answers the rest, its camera tools withheld.
         val keyword = if (audio == null && cameraAction != null && audience == Audience.GLASSES) {
@@ -202,7 +211,12 @@ class Brain(
         } catch (_: Exception) {
             Toolbox(emptyList(), "")
         }
-        val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), deep = deep, talk = talk)
+        val turn = Turn(
+            box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), deep = deep, talk = talk,
+            canClip = capturePhoto != null, slowLook = slowLook,
+        )
+        // Skynet: the photo that came with the question is the first look.
+        if (image != null) turn.looks = 1
         val baseSystem = (if (audience == Audience.PHONE) PHONE_PROMPT else SYSTEM_PROMPT) +
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             (if (audience == Audience.GLASSES) SkynetSpeech.languagePrompt(locale.language) else "") +
@@ -210,6 +224,7 @@ class Brain(
             phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() +
             (if (canEnd) END_PROMPT else "") +
             (if (talk != null) TalkTools.PROMPT else "") +
+            (if (image != null && capturePhoto != null) LOOK_AGAIN_PROMPT else "") +
             turn.box.prompt +
             (if ((image != null || capturePhoto != null) && turn.box.tools.isNotEmpty()) PHOTO_PROMPT else "")
         fun systemFor(withAudio: Boolean) = baseSystem +
@@ -363,19 +378,28 @@ class Brain(
     private suspend fun runTool(name: String, input: JSONObject, turn: Turn): ToolResult {
         turn.toolsRan = true
         val cameraAction = CameraAction.entries.firstOrNull { it.tool == name }
-        if (name == PHOTO_TOOL || cameraAction != null) {
-            val result = if (turn.cameraRequested) ToolResult("a camera request was already made for this question; use that result", true) else {
-                turn.cameraRequested = true
-                try {
+        if (name == PHOTO_TOOL || name == CLIP_TOOL || cameraAction != null) {
+            val result = when {
+                cameraAction != null && turn.cameraRequested -> ToolResult("a camera request was already made for this question; use that result", true)
+                cameraAction == null && turn.cameraActed -> ToolResult("a camera command was already made for this question; use that result", true)
+                name == CLIP_TOOL && turn.clipped -> ToolResult("a clip was already taken for this question; answer from it", true)
+                name == PHOTO_TOOL && turn.looks >= SkynetLooks.MAX_LOOKS -> ToolResult(
+                    "you have looked ${SkynetLooks.MAX_LOOKS} times for this question; answer from what you have, or tell the " +
+                        "wearer in a few words how to help (come closer, hold still, more light) and to ask again",
+                    true,
+                )
+                else -> try {
+                    turn.cameraRequested = true
                     if (cameraAction != null) {
+                        turn.cameraActed = true
                         val perform = checkNotNull(turn.cameraAction) { "camera commands are not available for this question" }
                         if (perform(cameraAction)) ToolResult("the glasses confirmed ${cameraAction.confirmed}; do not describe the scene", false)
                         else ToolResult("the glasses did not confirm ${cameraAction.title}; do not report success", true)
                     } else {
                         val capture = checkNotNull(turn.capturePhoto) { "the glasses camera is not available for this question" }
-                        turn.photo = capture()
-                        if (turn.photo == null) ToolResult("no photo arrived from the glasses; do not guess what the wearer sees", true)
-                        else ToolResult("the glasses photo is attached", false)
+                        // Skynet: another look or a clip takes longer than a question has; the answer gets the time.
+                        if (turn.looks > 0 || name == CLIP_TOOL) turn.slowLook?.invoke()
+                        if (name == CLIP_TOOL) clip(turn, capture) else look(turn, capture)
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -423,6 +447,50 @@ class Brain(
         return result
     }
 
+    /** Skynet: whether [name]'s result comes with the glasses' picture: a look or a clip. */
+    private fun showsPhoto(name: String) = name == PHOTO_TOOL || name == CLIP_TOOL
+
+    /** Skynet: a photo for [turn]; a later one replaces the one before only when it arrives. */
+    private suspend fun look(turn: Turn, capture: suspend () -> ByteArray?): ToolResult {
+        val again = turn.looks > 0
+        turn.looks++
+        val shot = capture()
+            ?: return ToolResult(
+                if (again) "no new photo arrived; answer from the one you have if you can"
+                else "no photo arrived from the glasses; do not guess what the wearer sees",
+                true,
+            )
+        turn.photo = shot
+        return ToolResult(if (again) "a new photo from the glasses is attached" else "the glasses photo is attached", false)
+    }
+
+    /** Skynet: a short clip for [turn]: photos one after another, side by side in one picture. */
+    private suspend fun clip(turn: Turn, capture: suspend () -> ByteArray?): ToolResult {
+        turn.clipped = true
+        turn.looks = SkynetLooks.MAX_LOOKS
+        val frames = ArrayList<ByteArray>()
+        for (i in 0 until SkynetLooks.CLIP_FRAMES) {
+            val shot = try {
+                capture()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                // The glasses closed the question or the camera failed: what was taken still counts.
+                if (frames.isEmpty()) throw error
+                break
+            }
+            shot?.let(frames::add)
+        }
+        val picture = (if (frames.size > 1) filmstrip(frames) else null) ?: frames.lastOrNull()
+            ?: return ToolResult("no photo arrived from the glasses; do not guess what the wearer sees", true)
+        turn.photo = picture
+        return ToolResult(
+            if (frames.size > 1) "${frames.size} photos taken one after another, a few seconds apart, are attached side by side: the first on the left, the last on the right"
+            else "only one photo arrived; it is attached",
+            false,
+        )
+    }
+
     /** A server's tool, described for the model with where it comes from. */
     private fun ExposedTool.help(): String =
         ("[${server.name}] " + (if (tool.title.isNotEmpty()) "${tool.title}. " else "") + tool.description).take(MAX_TOOL_HELP)
@@ -436,6 +504,7 @@ class Brain(
         add(Triple("forget", FORGET_HELP, schema("id", "The fact's id.")))
         if (turn.canEnd) add(Triple(END_TOOL, END_HELP, NO_INPUT))
         if (turn.capturePhoto != null) add(Triple(PHOTO_TOOL, PHOTO_HELP, NO_INPUT))
+        if (turn.capturePhoto != null && turn.canClip) add(Triple(CLIP_TOOL, CLIP_HELP, NO_INPUT))
         if (turn.cameraAction != null) cameraTools(c).forEach { add(Triple(it.tool, it.help, NO_INPUT)) }
         addAll(phoneTools.tools)
         addAll(handsetTools.tools)
@@ -496,7 +565,7 @@ class Brain(
             for (use in uses) {
                 val name = use.getString("name")
                 val out = runTool(name, use.optJSONObject("input") ?: JSONObject(), turn)
-                val result: Any = if (name == PHOTO_TOOL && !out.isError) JSONArray()
+                val result: Any = if (showsPhoto(name) && !out.isError) JSONArray()
                     .put(JSONObject().put("type", "text").put("text", out.text))
                     .put(claudeImage(checkNotNull(turn.photo))) else out.text
                 results.put(
@@ -564,7 +633,7 @@ class Brain(
                 val input = runCatching { JSONObject(fn.optString("arguments")) }.getOrDefault(JSONObject())
                 val out = runTool(fn.getString("name"), input, turn)
                 messages.put(JSONObject().put("role", "tool").put("tool_call_id", call.getString("id")).put("content", out.text))
-                if (fn.getString("name") == PHOTO_TOOL && !out.isError) photo = turn.photo
+                if (showsPhoto(fn.getString("name")) && !out.isError) photo = turn.photo
             }
             photo?.let {
                 messages.put(JSONObject().put("role", "user").put("content", JSONArray()
@@ -631,7 +700,7 @@ class Brain(
                 val args = runCatching { JSONObject(call.optString("arguments")) }.getOrDefault(JSONObject())
                 val out = runTool(name, args, turn)
                 input.put(JSONObject().put("type", "function_call_output").put("call_id", call.getString("call_id")).put("output", out.text))
-                if (name == PHOTO_TOOL && !out.isError) photo = turn.photo
+                if (showsPhoto(name) && !out.isError) photo = turn.photo
             }
             photo?.let { input.put(JSONObject().put("role", "user").put("content", inputContent("The current view from the glasses.", it))) }
         }
@@ -744,7 +813,7 @@ class Brain(
                 val response = JSONObject().put("name", name).put("response", JSONObject().put(if (out.isError) "error" else "result", out.text))
                 call.optString("id").takeIf { it.isNotEmpty() }?.let { response.put("id", it) }
                 results.put(JSONObject().put("functionResponse", response))
-                if (name == PHOTO_TOOL && !out.isError) photo = turn.photo
+                if (showsPhoto(name) && !out.isError) photo = turn.photo
             }
             photo?.let { results.put(geminiImage(it)) }
             contents.put(geminiTurn("user", results))
@@ -986,7 +1055,17 @@ class Brain(
         const val PHOTO_HELP = "Look at what the wearer sees through the glasses. Use it when their question " +
             "needs the current view, such as identifying something, reading text or describing their surroundings. " +
             "Do not use it for general knowledge or a request just to take a photo. The result includes the image; answer from it. " +
-            "For a photo to keep, use take_photo instead. At most one camera request per question."
+            "For a photo to keep, use take_photo instead. If the photo you have is too blurry or dark, or does not show " +
+            "what they ask about, call it again for a new one, at most twice more per question; if that is still not " +
+            "enough, tell them in a few words how to help (come closer, hold still, more light) and to ask again."
+        const val LOOK_AGAIN_PROMPT = " A photo from the glasses came with this question: answer from it. Call " +
+            "look_at_view only if it is too blurry or dark or does not show what they ask about, and watch_view only " +
+            "for something moving or changing."
+        const val CLIP_TOOL = "watch_view"
+        const val CLIP_HELP = "Watch the view for a few seconds: three photos one after another, a few " +
+            "seconds apart, in one picture from left to right. Only when one photo cannot show it: something moving or " +
+            "changing, such as which way a car or bus goes, a light that blinks, or a screen that changes. It takes " +
+            "about 15 seconds. Not for anything a photo shows."
         const val END_HELP = "After each answer the glasses keep listening for another question. Call this when the wearer is " +
             "done: they say no, that's all, thanks, stop or goodbye, or they turn down what you offered. The glasses then " +
             "stop listening after this answer. Still answer, in a few words. This only stops the listening: the " +
