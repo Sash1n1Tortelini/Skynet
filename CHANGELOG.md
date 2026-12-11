@@ -1,14 +1,20 @@
 # Changelog
 
 Skynet is a personal fork of [Visor](https://github.com/macedonga/visor) (AGPL-3.0) for Ray-Ban Meta Gen 1 glasses.
-Versions are `X.Y.Z`, or `X.Y.Z-beta.N` for a test build before `X.Y.Z` ([Semantic Versioning](https://semver.org)).
-A tag `vX.Y.Z` or `vX.Y.Z-beta.N` on `main` is the only way an APK is built, only after the tests pass, and only
-if it is newer than every earlier release (rules and tests: `.github/scripts/version.sh`). Each version's section
-below becomes its GitHub release notes.
+Versions are numbered `X.Y.Z` ([Semantic Versioning](https://semver.org)): a release with new features raises Y
+(1.1.0), one with only fixes raises Z (1.0.1). The `1.0.0-beta.N` sections below were the test builds before 1.0.0.
+A tag `vX.Y.Z` on `main` is the only way an APK is built, only after the tests pass, and only if it is newer than
+every earlier release (rules and tests: `.github/scripts/version.sh`). Each version's section below becomes its
+GitHub release notes.
 
 ## [Unreleased]
 
-## [1.0.0-beta.5] - 2026-12-11
+## [1.0.0] - 2026-12-11
+
+The first numbered release. Skynet is Visor v3.5.1 for Ray-Ban Meta Gen 1, made to understand and answer in
+Bulgarian and English, with its own name, icon and releases. It has everything from the 1.0.0 test builds below:
+photo questions that work on Gen 1 and leave no photo behind, ElevenLabs voices picked by name, and what is listed
+here. From this release on, Skynet's own update check finds new versions; it skipped the test builds.
 
 ### Added
 - Bulgarian and English with nothing to switch. With the cloud voice on ElevenLabs, Skynet hears each question itself
