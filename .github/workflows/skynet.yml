@@ -1,6 +1,7 @@
 # Skynet's only gate to the phone. Every push and pull request: the tests and a full build of every module.
-# A version tag (v1.2.3) runs the same check first, and only if it passes builds the signed APK and publishes it as a
-# GitHub release with its SHA-256 and its CHANGELOG.md section.
+# A push to main whose CHANGELOG.md has a new dated version heading ("## [1.2.3] - 2026-12-11", with no v1.2.3 tag yet)
+# releases that version: only if the check passes, it builds the signed APK, tags the commit and publishes it as a
+# GitHub release with its SHA-256 and its CHANGELOG.md section. Pushing a version tag (v1.2.3) by hand does the same.
 #
 # Secrets (Settings, Secrets and variables, Actions):
 #   SKYNET_KEYSTORE_BASE64    the PKCS12 release key, base64        (required for a release)
@@ -23,18 +24,36 @@ permissions:
 
 concurrency:
   group: skynet-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # A newer push replaces a running check, except on main and tags, where it may be publishing a release.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   check:
     name: Tests and build
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      release: ${{ steps.new.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Version rules
         run: bash .github/scripts/version.sh --self-test
+
+      - name: A new version to release
+        id: new
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          version=$(bash .github/scripts/version.sh latest CHANGELOG.md)
+          if [ -z "$version" ]; then
+            echo "CHANGELOG.md has no dated version heading: nothing to release"
+          elif git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released: nothing to release"
+          else
+            bash .github/scripts/version.sh code "$version" > /dev/null
+            echo "v$version is new: it is released once the tests and build pass"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Signature rules
         run: bash .github/scripts/cert.sh --self-test
@@ -81,7 +100,7 @@ jobs:
   release:
     name: Signed release
     needs: check
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || needs.check.outputs.release != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -97,14 +116,16 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          NEW: ${{ needs.check.outputs.release }}
         run: |
-          name="${GITHUB_REF_NAME#v}"
+          # A version tag pushed by hand, or the new version a push to main brings.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then name="${GITHUB_REF_NAME#v}"; else name="$NEW"; fi
           # X.Y.Z or X.Y.Z-beta.N; see .github/scripts/version.sh for the versionCode rule.
           code=$(bash .github/scripts/version.sh code "$name")
           # The tag must be on main: nothing reaches the phone that is not in main's history.
           git fetch --quiet origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "error: $GITHUB_REF_NAME is not on main" >&2
+            echo "error: v$name is not on main" >&2
             exit 1
           fi
           # Strictly newer than every release so far, betas included, so the phone can always install it.
@@ -209,7 +230,9 @@ jobs:
           NAME: ${{ steps.version.outputs.name }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          flags=(--title "Skynet $NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag)
+          flags=(--title "Skynet $NAME" --notes-file "$RUNNER_TEMP/notes.md")
+          # A tag pushed by hand must be there; for a push to main the release makes the tag, on the tested commit.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then flags+=(--verify-tag); else flags+=(--target "$GITHUB_SHA"); fi
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
           gh release create "v$NAME" "dist/skynet-$NAME.apk" "dist/skynet-$NAME.apk.sha256" "${flags[@]}"
 

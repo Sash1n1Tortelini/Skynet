@@ -14,6 +14,7 @@ import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -395,6 +396,7 @@ internal class MicOpusDecoder(private val onProblem: (String) -> Unit) {
     private val codec = opusDecoder()
     private val info = MediaCodec.BufferInfo()
     private var odd: ByteArray? = null
+    private var told = false
     @Volatile
     private var closed = false
 
@@ -465,6 +467,12 @@ internal class MicOpusDecoder(private val onProblem: (String) -> Unit) {
         var t = ms
         runCatching {
             codec.decode16k(packet, ms * 1000, info).forEach {
+                // Skynet: once per turn, what the phone's decoder gives, for the event log.
+                if (!told) {
+                    told = true
+                    val (rate, channels) = codec.outputRate()
+                    onProblem("Skynet: the microphone decodes at $rate Hz, $channels channel${if (channels == 1) "" else "s"}")
+                }
                 onSamples(it, t)
                 t += it.size * 1000L / 16_000
             }
@@ -488,7 +496,7 @@ internal class MicOpusDecoder(private val onProblem: (String) -> Unit) {
                     out.limit(info.offset + info.size)
                     val full = ShortArray(info.size / 2)
                     out.order(ByteOrder.nativeOrder()).asShortBuffer().get(full)
-                    val pcm = ShortArray(full.size / 3) { k -> ((full[k * 3] + full[k * 3 + 1] + full[k * 3 + 2]) / 3).toShort() }
+                    val pcm = codec.as16k(full)
                     onSamples(pcm, t)
                     t += pcm.size * 1000L / 16_000
                 }
@@ -530,7 +538,10 @@ internal fun recognizeIntent(tag: String): Intent = Intent(RecognizerIntent.ACTI
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
 
-/** One Opus packet through [opusDecoder], out as 16 kHz: it decodes at 48 kHz, so every three samples become one. */
+/**
+ * One Opus packet through [opusDecoder], out as 16 kHz mono. Skynet: at the rate and channels the decoder says it gives,
+ * not always 48 kHz: one that keeps the stream's 16 kHz would otherwise come out three times too fast.
+ */
 internal fun MediaCodec.decode16k(packet: ByteArray, ptsUs: Long, info: MediaCodec.BufferInfo): List<ShortArray> {
     val i = dequeueInputBuffer(5_000)
     if (i >= 0) {
@@ -540,6 +551,8 @@ internal fun MediaCodec.decode16k(packet: ByteArray, ptsUs: Long, info: MediaCod
     val decoded = ArrayList<ShortArray>()
     while (true) {
         val o = dequeueOutputBuffer(info, 0)
+        // The decoder says its rate before its first samples; the samples follow on the next turn.
+        if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
         if (o < 0) break
         val out = getOutputBuffer(o)
         if (out != null && info.size > 0) {
@@ -547,12 +560,20 @@ internal fun MediaCodec.decode16k(packet: ByteArray, ptsUs: Long, info: MediaCod
             out.limit(info.offset + info.size)
             val pcm = ShortArray(info.size / 2)
             out.order(ByteOrder.nativeOrder()).asShortBuffer().get(pcm)
-            decoded += ShortArray(pcm.size / 3) { k -> ((pcm[k * 3] + pcm[k * 3 + 1] + pcm[k * 3 + 2]) / 3).toShort() }
+            decoded += as16k(pcm)
         }
         releaseOutputBuffer(o, false)
     }
     return decoded
 }
+
+/** Skynet: the decoder's output rate and channels, as it reports them; 48 kHz mono, as configured, when it does not. */
+internal fun MediaCodec.outputRate(): Pair<Int, Int> = runCatching {
+    outputFormat.let { it.getInteger(MediaFormat.KEY_SAMPLE_RATE) to it.getInteger(MediaFormat.KEY_CHANNEL_COUNT) }
+}.getOrDefault(48_000 to 1)
+
+/** Skynet: decoded samples as 16 kHz mono, by [outputRate]. */
+internal fun MediaCodec.as16k(pcm: ShortArray): ShortArray = outputRate().let { (rate, channels) -> SkynetSpeech.to16k(pcm, rate, channels) }
 
 /** SILK wideband in an Opus decoder: an OpusHead for one channel at 16 kHz, no pre-skip, the usual pre-roll. */
 internal fun opusDecoder(): MediaCodec {

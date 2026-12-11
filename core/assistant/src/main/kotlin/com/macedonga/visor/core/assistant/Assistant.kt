@@ -236,8 +236,11 @@ class Assistant(
         }
         val started = System.currentTimeMillis()
         val wait = SkynetSpeech.hearWaitMs(SkynetSpeech.wavMs(audio.size))
+        // How long and how loud the question is: near-silent audio is heard as nothing.
+        val peak = SkynetSpeech.peak(SkynetSpeech.pcm16le(audio.copyOfRange(minOf(44, audio.size), audio.size)))
+        say("Skynet: sending %.1f s of the question's audio, peak %d of 32768".format(Locale.ROOT, SkynetSpeech.wavMs(audio.size) / 1000.0, peak))
         val heard = try {
-            withTimeoutOrNull(wait) { hearBgEn(store.config.value, audio) ?: Heard("", "") }
+            withTimeoutOrNull(wait) { hearBgEn(store.config.value, audio) { say("Skynet: $it") } ?: Heard("", "") }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {

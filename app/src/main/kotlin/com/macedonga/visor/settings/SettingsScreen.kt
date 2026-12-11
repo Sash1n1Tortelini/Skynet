@@ -76,9 +76,12 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -160,6 +163,7 @@ import com.macedonga.visor.stage.sheetShape
 import com.macedonga.visor.stage.stageSpot
 import com.macedonga.visor.stage.turnsThePair
 import com.macedonga.visor.ui.VisorIcons
+import com.macedonga.visor.ui.largeFont
 import com.macedonga.visor.ui.lineLimit
 import com.macedonga.visor.ui.rememberTrailingFold
 import com.macedonga.visor.update.Updates
@@ -385,8 +389,10 @@ private fun Tiles(model: SettingsViewModel, open: (NavKey) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         val gap = 10.dp
         val cellW = (maxWidth - gap * (COLUMNS - 1)) / COLUMNS
-        // A large font gets taller tiles, so a tile's name and state still fit.
-        val cellH = cellW * 0.86f * LocalDensity.current.fontScale.coerceIn(1f, 1.8f)
+        // A large font gets taller tiles, so a tile's name and state still fit. Skynet: never shorter than the padding,
+        // the icon and three lines (a name in two, its state in one), so a narrow screen or a zoomed display keeps them.
+        val line = with(LocalDensity.current) { Visor.type.label.lineHeight.toDp() }
+        val cellH = maxOf(cellW * 0.86f * LocalDensity.current.fontScale.coerceIn(1f, 1.8f), TILE_PAD * 2 + 22.dp + 4.dp + line * 3)
         val density = LocalDensity.current
         val stepX = with(density) { (cellW + gap).toPx() }
         val stepY = with(density) { (cellH + gap).toPx() }
@@ -593,7 +599,7 @@ private fun Tile(id: String, model: SettingsViewModel, open: (NavKey) -> Unit, o
                     drop(moved)
                 }
             }
-            .padding(14.dp),
+            .padding(TILE_PAD),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -603,9 +609,39 @@ private fun Tile(id: String, model: SettingsViewModel, open: (NavKey) -> Unit, o
             if (busy) ProgressRing(null, Modifier.size(16.dp), color = ink)
         }
         Column {
-            Text(title, style = Visor.type.label, color = ink, maxLines = lineLimit(2), overflow = TextOverflow.Ellipsis)
+            TileTitle(title, ink)
             Text(state, style = Visor.type.label, color = if (lit) Color.Black.copy(alpha = 0.55f) else Visor.colors.textSecondary, maxLines = lineLimit(1), overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/**
+ * Skynet: a tile's name in at most two lines, a step smaller each time, down to [TILE_MIN_SP], until no word is broken
+ * in two and none of it is cut. A large font keeps its size and takes the lines it needs.
+ */
+@Composable
+private fun TileTitle(title: String, ink: Color) {
+    val base = Visor.type.label
+    if (largeFont()) {
+        Text(title, style = base, color = ink, maxLines = lineLimit(2), overflow = TextOverflow.Ellipsis)
+        return
+    }
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        val width = constraints.maxWidth
+        val style = remember(title, base, width) {
+            val words = title.split(' ').filter { it.isNotBlank() }
+            var size = base.fontSize.value
+            while (size > TILE_MIN_SP) {
+                val s = base.copy(fontSize = size.sp, lineHeight = base.lineHeight * (size / base.fontSize.value))
+                val wordsFit = words.all { measurer.measure(it, s, softWrap = false, maxLines = 1).size.width <= width }
+                val fits = !measurer.measure(title, s, maxLines = 2, constraints = Constraints(maxWidth = width)).hasVisualOverflow
+                if (wordsFit && fits) break
+                size -= 0.5f
+            }
+            base.copy(fontSize = size.sp, lineHeight = base.lineHeight * (size / base.fontSize.value))
+        }
+        Text(title, style = style, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -804,6 +840,8 @@ private fun pageHits(product: Int?): List<Triple<Int, Int?, NavKey>> =
 
 private const val MAX_RESULTS = 60
 private const val COLUMNS = 3
+private val TILE_PAD = 12.dp
+private const val TILE_MIN_SP = 10f
 private const val STILL_PX = 24f
 /** The strip the stage folds into under the bar, and the pair in it, never smaller than on the home. */
 private val STRIP = 148.dp

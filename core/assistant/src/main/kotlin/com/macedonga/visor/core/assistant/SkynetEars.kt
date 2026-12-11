@@ -32,9 +32,11 @@ private class Scribed(val text: String, val language: String?)
  * also says the language: anything taken for neither Bulgarian nor English is transcribed again in the one its words
  * are written in. Null when nothing was said; throws [SpeechError] when the service refuses. Cancelled with its turn.
  */
-suspend fun hearBgEn(config: AssistantConfig, wav: ByteArray): Heard? = withContext(Dispatchers.IO) {
+suspend fun hearBgEn(config: AssistantConfig, wav: ByteArray, note: (String) -> Unit = {}): Heard? = withContext(Dispatchers.IO) {
     val base = config.ttsBaseUrl.trim().trimEnd('/')
     val first = scribe(config, base, wav, null)
+    // What speech-to-text made of it, word for word, for the event log.
+    note("speech-to-text (${hearModels[base] ?: "?"}) heard \"${first.text.trim().take(160)}\" as ${first.language ?: "no language"}")
     if (first.text.isBlank()) return@withContext null
     Speech.heardLanguage(first.language)?.let { return@withContext Heard(first.text.trim(), it) }
     val again = Speech.retryLanguage(first.language, first.text)

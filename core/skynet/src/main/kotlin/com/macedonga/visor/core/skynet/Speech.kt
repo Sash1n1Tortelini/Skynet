@@ -149,4 +149,32 @@ object Speech {
     /** Little-endian 16-bit PCM as samples; an odd last byte is dropped. */
     fun pcm16le(bytes: ByteArray): ShortArray =
         ShortArray(bytes.size / 2) { i -> ((bytes[2 * i].toInt() and 0xff) or (bytes[2 * i + 1].toInt() shl 8)).toShort() }
+
+    /**
+     * Interleaved 16-bit PCM at [rate] Hz in [channels] channels as 16 kHz mono: the channels averaged, then a whole
+     * multiple of 16 kHz averaged in groups and any other rate interpolated. A phone's Opus decoder may give 48 kHz,
+     * as asked, or the stream's own 16 kHz; taking one for the other makes the voice three times too fast or slow.
+     */
+    fun to16k(pcm: ShortArray, rate: Int, channels: Int = 1): ShortArray {
+        val ch = channels.coerceAtLeast(1)
+        val mono = if (ch == 1) pcm else ShortArray(pcm.size / ch) { i -> ((0 until ch).sumOf { pcm[i * ch + it].toInt() } / ch).toShort() }
+        if (rate <= 0 || rate == HEAR_RATE) return mono
+        if (rate % HEAR_RATE == 0) {
+            val k = rate / HEAR_RATE
+            return ShortArray(mono.size / k) { i -> ((0 until k).sumOf { mono[i * k + it].toInt() } / k).toShort() }
+        }
+        val n = (mono.size.toLong() * HEAR_RATE / rate).toInt()
+        return ShortArray(n) { i ->
+            val at = i.toDouble() * rate / HEAR_RATE
+            val j = at.toInt().coerceAtMost(mono.size - 1)
+            val next = mono[(j + 1).coerceAtMost(mono.size - 1)]
+            (mono[j] + (next - mono[j]) * (at - j)).toInt().toShort()
+        }
+    }
+
+    /** The rate questions are heard at, and sent to speech-to-text at. */
+    const val HEAR_RATE = 16_000
+
+    /** A question's loudest sample, 0 to 32768: near 0 is silence, which speech-to-text hears as nothing. */
+    fun peak(pcm: ShortArray): Int = pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
 }

@@ -3,11 +3,34 @@
 Skynet is a personal fork of [Visor](https://github.com/macedonga/visor) (AGPL-3.0) for Ray-Ban Meta Gen 1 glasses.
 Versions are numbered `X.Y.Z` ([Semantic Versioning](https://semver.org)): a release with new features raises Y
 (1.1.0), one with only fixes raises Z (1.0.1). The `1.0.0-beta.N` sections below were the test builds before 1.0.0.
-A tag `vX.Y.Z` on `main` is the only way an APK is built, only after the tests pass, and only if it is newer than
-every earlier release (rules and tests: `.github/scripts/version.sh`). Each version's section below becomes its
-GitHub release notes.
+A version reaches `main` with its dated section below, and GitHub then tests it, tags it `vX.Y.Z` and builds the APK,
+only after the tests pass and only if it is newer than every earlier release (rules and tests:
+`.github/scripts/version.sh`). Each version's section below becomes its GitHub release notes.
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-12-11
+
+Your pair in its real colours without Meta's records, tiles that fit, and releases in one command.
+
+### Added
+- Choose the frame's colour on the Glasses page: tap Frame or Colour and pick shiny or matte black, Havana, clear,
+  brown see-through, jean blue or chalky grey, for each pair. Skynet builds have no Meta app tokens, so Meta's records
+  of the pair (and Meta's picture of it) are out of reach, and the frame showed Unknown with the black model; now the
+  3D model shows the colours chosen. Lenses can be chosen then too. "As Meta has it" goes back to Meta's record.
+
+### Changed
+- Releases publish themselves: when a new version's section reaches `main`, GitHub tests it and, if the tests pass,
+  tags it and publishes the APK. On the PC one command puts a release on GitHub.
+
+### Fixed
+- The quick tiles in Settings cut off their state ("On", "Off") and broke long words such as "Notifications" in two
+  on narrower screens. A tile is now always tall enough for its name and state, and a long name gets a little smaller
+  instead of breaking.
+- Skynet heard every question as nothing ("heard no question") and fell back to the glasses' English words. The
+  glasses' microphone is now decoded at the rate and channels the phone's decoder says it gives, instead of always
+  taking it as 48 kHz mono, and the event log shows each question's length and loudness, the decoder's rate, and
+  what speech-to-text heard word for word, so the next miss says why.
 
 ## [1.1.0] - 2026-12-11
 

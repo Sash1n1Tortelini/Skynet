@@ -124,6 +124,7 @@ fun GlassesPage(open: (NavKey) -> Unit, model: GlassesPageModel = hiltViewModel(
     val name = pairName(serial?.let { seen[it] }, look)
     var renaming by remember { mutableStateOf(false) }
     var pickingLens by remember { mutableStateOf(false) }
+    var pickingFrame by remember { mutableStateOf(false) }
     var forgetting by remember { mutableStateOf(false) }
 
     SettingsPage(
@@ -138,6 +139,18 @@ fun GlassesPage(open: (NavKey) -> Unit, model: GlassesPageModel = hiltViewModel(
                     chosen,
                     onPick = { model.looks.setLens(serial, it.ifEmpty { null }) },
                     onDismiss = { pickingLens = false },
+                )
+            }
+            // Skynet: the frame's colour, chosen when Meta's record is not there or not right.
+            if (pickingFrame && serial != null) {
+                val chosen = remember { model.looks.frameChoice(serial) ?: "" }
+                ChoiceSheet(
+                    stringResource(R.string.glasses_color),
+                    listOf(Triple("", stringResource(R.string.skynet_frame_meta), null)) +
+                        Looks.FRAME_NAMES.map { (code, name) -> Triple(code, stringResource(name), null) },
+                    chosen,
+                    onPick = { model.looks.setFrame(serial, it.ifEmpty { null }) },
+                    onDismiss = { pickingFrame = false },
                 )
             }
             if (renaming) {
@@ -201,7 +214,7 @@ fun GlassesPage(open: (NavKey) -> Unit, model: GlassesPageModel = hiltViewModel(
                     // As Meta's records have them; nothing on the glasses says.
                     {
                         RowFrame(
-                            stringResource(R.string.glasses_frame), onClick = null,
+                            stringResource(R.string.glasses_frame), onClick = serial?.let { { pickingFrame = true } },
                             value = look?.let { it.styleName ?: it.style } ?: if (lookAsking) null else stringResource(R.string.settings_unknown),
                             busy = lookAsking,
                         ) {
@@ -210,10 +223,18 @@ fun GlassesPage(open: (NavKey) -> Unit, model: GlassesPageModel = hiltViewModel(
                             }
                         }
                     },
-                    look?.let { l -> l.colorName ?: l.color }?.let { v -> @Composable { ValueRow(stringResource(R.string.glasses_color), v, onClick = null) } },
+                    look?.let { l -> l.colorName ?: l.color }?.let { v ->
+                        @Composable { ValueRow(stringResource(R.string.glasses_color), v, onClick = serial?.let { { pickingFrame = true } }) }
+                    },
                     // Meta knows the lenses the pair was made with; the person may have others put in.
-                    look?.let { l -> l.lensName ?: l.lens }?.let { v ->
-                        @Composable { ValueRow(stringResource(R.string.glasses_lenses), v, onClick = serial?.let { { pickingLens = true } }) }
+                    // Skynet: also for a frame chosen without Meta's record, which knows no lenses yet.
+                    look?.let { l ->
+                        @Composable {
+                            ValueRow(
+                                stringResource(R.string.glasses_lenses), l.lensName ?: l.lens ?: stringResource(R.string.settings_unknown),
+                                onClick = serial?.let { { pickingLens = true } },
+                            )
+                        }
                     },
                     // Skynet: Meta's own picture of the pair on the home, or the 3D model.
                     {

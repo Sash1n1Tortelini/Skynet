@@ -4,6 +4,8 @@
 #   version.sh code 1.2.3           -> 1020399   (Android versionCode)
 #   version.sh code 1.2.3-beta.4    -> 1020304
 #   version.sh newer 1.0.0 1.0.0-beta.1  -> exit 0 when the first is strictly newer, 1 otherwise
+#   version.sh latest CHANGELOG.md  -> the newest dated version heading's version ("## [1.2.3] - 2026-12-11"); nothing
+#                                      when there is none. A push to main that brings a new one releases it.
 #   version.sh --self-test
 #
 # Versions are X.Y.Z (a release) or X.Y.Z-beta.N (a test build before X.Y.Z), with Y and Z under 100, N 1 to 98
@@ -34,6 +36,11 @@ newer() {
   (( a > b ))
 }
 
+latest() {
+  # The first "## [X.Y.Z] - YYYY-MM-DD" heading; "## [Unreleased]" and anything else is skipped.
+  sed -nE 's/^## \[([0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?)\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$/\1/p' "$1" | head -n 1
+}
+
 self_test() {
   local failed=0
   expect_code() { local got; got=$(code "$1" 2>/dev/null) || got="error"; if [ "$got" != "$2" ]; then echo "FAIL code $1: got $got, want $2"; failed=1; fi; }
@@ -58,6 +65,13 @@ self_test() {
   expect_newer 1.0.0 1.0.0 no
   expect_newer 1.10.0 1.9.0 yes
   expect_newer 2.0.0 1.99.99 yes
+  local log
+  log=$(mktemp)
+  printf '# Changelog\n\n## [Unreleased]\n\n## [1.2.0] - 2026-12-11\n\n- New\n\n## [1.1.0] - 2026-12-10\n' > "$log"
+  if [ "$(latest "$log")" != "1.2.0" ]; then echo "FAIL latest: got '$(latest "$log")', want 1.2.0"; failed=1; fi
+  printf '# Changelog\n\n## [Unreleased]\n\n## [1.2.0]\n' > "$log"
+  if [ -n "$(latest "$log")" ]; then echo "FAIL latest: an undated heading is not a release"; failed=1; fi
+  rm -f "$log"
   if [ "$failed" = 0 ]; then echo "version.sh: all self-tests passed"; fi
   return $failed
 }
@@ -65,6 +79,7 @@ self_test() {
 case "${1:-}" in
   code) code "$2" ;;
   newer) newer "$2" "$3" ;;
+  latest) latest "$2" ;;
   --self-test) self_test ;;
-  *) echo "usage: version.sh code VERSION | newer A B | --self-test" >&2; exit 64 ;;
+  *) echo "usage: version.sh code VERSION | newer A B | latest CHANGELOG | --self-test" >&2; exit 64 ;;
 esac

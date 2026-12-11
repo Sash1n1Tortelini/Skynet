@@ -67,10 +67,15 @@ class Looks @Inject constructor(
         stagePrefs.edit().putBoolean(KEY_PICTURE_FIRST, on).apply()
     }
 
+    // Skynet: the pairs with Meta's record, and those whose frame the person chose without one.
     private val _all = MutableStateFlow(
-        prefs.all.mapNotNull { (key, text) ->
-            if (key.startsWith(LOOK) && text is String) decode(text)?.let { key.removePrefix(LOOK).let { s -> s to applied(s, it) } } else null
-        }.toMap(),
+        prefs.all.keys.mapNotNull { key ->
+            when {
+                key.startsWith(LOOK) -> key.removePrefix(LOOK)
+                key.startsWith(FRAME) -> key.removePrefix(FRAME)
+                else -> null
+            }
+        }.distinct().mapNotNull { s -> chosen(s)?.let { s to it } }.toMap(),
     )
 
     /** Every pair's look known so far, by serial: the home shows each pair as it is. */
@@ -92,17 +97,43 @@ class Looks @Inject constructor(
      */
     fun setLens(serial: String, lens: String?) {
         prefs.edit().apply { if (lens == null) remove(LENS + serial) else putString(LENS + serial, lens) }.apply()
-        val meta = prefs.getString(LOOK + serial, null)?.let(::decode) ?: return
-        val look = applied(serial, meta)
-        _all.value = _all.value + (serial to look)
-        if (this.serial == serial) _look.value = look
+        show(serial)
     }
 
-    /** Meta's [look] with the lenses the person chose for [serial], if any. */
-    private fun applied(serial: String, look: GlassesLook): GlassesLook {
-        val lens = lensChoice(serial) ?: return look
-        val name = LENS_NAMES[lens]?.let(appContext::getString) ?: lens
-        return look.copy(lens = lens, lensName = name)
+    /** Skynet: the frame colour the person chose for [serial] over Meta's record, or null to go by Meta's. */
+    fun frameChoice(serial: String): String? = prefs.getString(FRAME + serial, null)
+
+    /**
+     * Skynet: sets [serial]'s frame colour to [frame], one of [FRAME_NAMES], or back to Meta's record with null. Without
+     * Meta's record, as in a build without Meta's app tokens, this is how the pair gets its real colours.
+     */
+    fun setFrame(serial: String, frame: String?) {
+        prefs.edit().apply { if (frame == null) remove(FRAME + serial) else putString(FRAME + serial, frame) }.apply()
+        show(serial)
+    }
+
+    // Skynet: [serial]'s look again after a choice, everywhere it is shown.
+    private fun show(serial: String) {
+        val look = chosen(serial)
+        _all.value = if (look == null) _all.value - serial else _all.value + (serial to look)
+        if (this.serial == serial) {
+            _look.value = look
+            if (look != null) _problem.value = null
+        }
+    }
+
+    /** [serial]'s look: Meta's record, or a Wayfarer when there is none, with the frame and lenses the person chose. */
+    private fun chosen(serial: String): GlassesLook? = chosen(serial, prefs.getString(LOOK + serial, null)?.let(::decode))
+
+    private fun chosen(serial: String, meta: GlassesLook?): GlassesLook? {
+        val frame = frameChoice(serial)
+        var look = when {
+            frame != null -> (meta ?: GlassesLook("WAYFARER", "Wayfarer", null, null, null, null, null))
+                .copy(color = frame, colorName = FRAME_NAMES[frame]?.let(appContext::getString) ?: frame)
+            else -> meta ?: return null
+        }
+        lensChoice(serial)?.let { lens -> look = look.copy(lens = lens, lensName = LENS_NAMES[lens]?.let(appContext::getString) ?: lens) }
+        return look
     }
 
     /** Ask again now, whatever was answered before. */
@@ -203,7 +234,7 @@ class Looks @Inject constructor(
                 } else {
                     log.add("Look: ${look.style} ${look.color} ${look.lens}")
                     prefs.edit().putString(LOOK + serial, encode(look)).apply()
-                    val shown = applied(serial, look)
+                    val shown = checkNotNull(chosen(serial, look))
                     _all.value = _all.value + (serial to shown)
                     shown to null
                 }
@@ -229,6 +260,18 @@ class Looks @Inject constructor(
         private const val LOOK = "look_"
         private const val KEY_PICTURE_FIRST = "picture_first"
         private const val LENS = "lens_"
+        private const val FRAME = "frame_"
+
+        /** Skynet: the Wayfarer colours the person may choose, as codes the stage knows, with their names. */
+        val FRAME_NAMES: Map<String, Int> = linkedMapOf(
+            "SHINY_BLACK" to R.string.skynet_frame_shiny_black,
+            "MATTE_BLACK" to R.string.skynet_frame_matte_black,
+            "HAVANA" to R.string.skynet_frame_havana,
+            "TRANSPARENT" to R.string.skynet_frame_clear,
+            "CARAMEL_TRANSPARENT" to R.string.skynet_frame_brown,
+            "JEANS" to R.string.skynet_frame_jeans,
+            "CHALKY_GREY" to R.string.skynet_frame_chalk,
+        )
 
         /** The lenses the person may choose, as codes the stage tints, with their names. */
         val LENS_NAMES: Map<String, Int> = linkedMapOf(

@@ -197,4 +197,21 @@ class SpeechTest {
         assertTrue(bg.startsWith(" ") && bg.endsWith("."))
         assertFalse(en.contains("set to"))
     }
+
+    @Test
+    fun theMicrophoneComesOutAt16kWhateverTheDecoderGives() {
+        val at16 = shortArrayOf(1, 2, 3, 4)
+        assertArrayEquals(at16, Speech.to16k(at16, 16_000))
+        // 48 kHz, as most decoders give it: every three samples become one.
+        assertArrayEquals(shortArrayOf(2, 5), Speech.to16k(shortArrayOf(1, 2, 3, 4, 5, 6), 48_000))
+        // Stereo is averaged to mono first.
+        assertArrayEquals(shortArrayOf(15, 35), Speech.to16k(shortArrayOf(10, 20, 30, 40), 16_000, 2))
+        // 24 kHz is interpolated: two samples out of every three.
+        val at24 = Speech.to16k(shortArrayOf(0, 300, 600, 900, 1200, 1500), 24_000)
+        assertEquals(4, at24.size)
+        assertEquals(450, at24[1].toInt())
+        assertEquals(0, Speech.to16k(ShortArray(0), 48_000).size)
+        assertEquals(32_768, Speech.peak(shortArrayOf(5, Short.MIN_VALUE, 7)))
+        assertEquals(0, Speech.peak(ShortArray(0)))
+    }
 }
