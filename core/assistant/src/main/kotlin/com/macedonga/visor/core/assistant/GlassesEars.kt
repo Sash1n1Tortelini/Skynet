@@ -96,7 +96,9 @@ class GlassesEars(
             }
             return
         }
-        decoder = runCatching { MicOpusDecoder(onProblem) { packet, ms -> if (keepAudio) keepPacket(packet, ms) } }.getOrElse {
+        decoder = runCatching {
+            MicOpusDecoder(onPacket = { packet, ms -> if (keepAudio) keepPacket(packet, ms) }, onProblem = onProblem)
+        }.getOrElse {
             onProblem("no Opus decoder: ${it.message}")
             return
         }
@@ -444,9 +446,9 @@ internal fun wav16k(samples: ShortArray): ByteArray {
  * `[u32 LE len][u32 LE ms][5 bytes]`, then `[u32 LE opus len][opus]` up to len (#80).
  */
 internal class MicOpusDecoder(
-    private val onProblem: (String) -> Unit,
     /** Skynet: each Opus packet as it comes, with its time, before the phone decodes it. */
     private val onPacket: (packet: ByteArray, clockMs: Long) -> Unit = { _, _ -> },
+    private val onProblem: (String) -> Unit,
 ) {
     private val codec = opusDecoder()
     private val info = MediaCodec.BufferInfo()
