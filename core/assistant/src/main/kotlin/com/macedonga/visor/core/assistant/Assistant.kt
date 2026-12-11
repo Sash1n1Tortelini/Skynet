@@ -227,20 +227,39 @@ class Assistant(
 
     /**
      * Skynet: [audio] as the wearer's words and the locale they are in, by ElevenLabs speech-to-text; null to go by
-     * the glasses' own words (no audio, nothing but the wake word, or no answer in time).
+     * the glasses' own words (no audio, nothing but the wake word, or no answer in time). The glasses' own Opus packets
+     * go first, as an Ogg file [ears] makes of the same span, so nothing the phone decodes stands between the microphone
+     * and speech-to-text; [audio], the phone's decoding, is the fallback. A question neither makes words of is saved to
+     * Download/Skynet to check.
      */
-    private suspend fun hear(audio: ByteArray?): Pair<String, Locale>? {
+    private suspend fun hear(ears: GlassesEars?, audio: ByteArray?): Pair<String, Locale>? {
         if (audio == null) {
             say("Skynet: no audio of the question to hear")
             return null
         }
         val started = System.currentTimeMillis()
         val wait = SkynetSpeech.hearWaitMs(SkynetSpeech.wavMs(audio.size))
-        // How long and how loud the question is: near-silent audio is heard as nothing.
-        val peak = SkynetSpeech.peak(SkynetSpeech.pcm16le(audio.copyOfRange(minOf(44, audio.size), audio.size)))
-        say("Skynet: sending %.1f s of the question's audio, peak %d of 32768".format(Locale.ROOT, SkynetSpeech.wavMs(audio.size) / 1000.0, peak))
+        val ogg = ears?.ogg()
+        // How long and how loud the question is, and what the microphone stream was made of.
+        val pcm = SkynetSpeech.pcm16le(audio.copyOfRange(minOf(44, audio.size), audio.size))
+        say("Skynet: sending %.1f s of the question's audio, %s".format(Locale.ROOT, SkynetSpeech.wavMs(audio.size) / 1000.0, SkynetSpeech.level(pcm)))
+        ears?.summary()?.let { say("Skynet: microphone stream: $it") }
+        val note: (String) -> Unit = { say("Skynet: $it") }
         val heard = try {
-            withTimeoutOrNull(wait) { hearBgEn(store.config.value, audio) { say("Skynet: $it") } ?: Heard("", "") }
+            withTimeoutOrNull(wait) {
+                val config = store.config.value
+                val fromOgg = ogg?.let {
+                    try {
+                        hearBgEn(config, it, QuestionAudio.OGG, note)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        say("Skynet: speech-to-text refused the glasses' own Opus (${error.message})")
+                        null
+                    }
+                }
+                fromOgg ?: hearBgEn(config, audio, QuestionAudio.WAV, note) ?: Heard("", "")
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
@@ -253,6 +272,7 @@ class Assistant(
             return null
         }
         val words = withoutWakeWord(heard.text)
+        if (heard.text.isBlank()) keepForCheck(audio, ogg, ears?.rawStream())
         if (words.isBlank() || isWakeWordOnly(words)) {
             say("Skynet: heard no question in $ms ms")
             return null
@@ -260,6 +280,26 @@ class Assistant(
         val again = heard.detected?.let { " (taken first for $it, transcribed again)" }.orEmpty()
         say("Skynet: heard \"$words\" in ${heard.language}$again, $ms ms")
         return words to Locale.forLanguageTag(SkynetSpeech.localeTag(heard.language))
+    }
+
+    /**
+     * Skynet: a question speech-to-text made no words of, saved to Download/Skynet so it can be checked: the phone's
+     * decoding, the glasses' own Opus and the stream as it came. Each replaces the one before.
+     */
+    private fun keepForCheck(wav: ByteArray, ogg: ByteArray?, raw: ByteArray?) {
+        scope.launch(Dispatchers.IO) {
+            val files = listOfNotNull(
+                Triple("skynet-question.wav", "audio/wav", wav),
+                ogg?.let { Triple("skynet-question.ogg", "audio/ogg", it) },
+                raw?.let { Triple("skynet-microphone.bin", "application/octet-stream", it) },
+            )
+            val saved = files.mapNotNull { (name, mime, bytes) ->
+                runCatching { saveToDownloads(context, name, mime, bytes) }
+                    .onFailure { say("Skynet: could not save $name: ${it.message}") }
+                    .getOrNull()?.let { name }
+            }
+            if (saved.isNotEmpty()) say("Skynet: saved this question's recording to Download/Skynet to check: ${saved.joinToString(", ")}")
+        }
     }
 
     // The glasses' last language, kept so the speech model can be fetched at launch, before they connect.
@@ -320,7 +360,7 @@ class Assistant(
                             l.claimed.add(sub)
                             // Skynet: the follow-up in the language it was said in, not the phone recogniser's.
                             if (skynetHears()) l.askedAt[sub] = System.currentTimeMillis()
-                            val heard = if (skynetHears()) hear(turnEars.wav(startMs, endMs)) else null
+                            val heard = if (skynetHears()) hear(turnEars, turnEars.wav(startMs, endMs)) else null
                             heard?.let { l.heardIn[sub] = it.second }
                             val said = heard?.first ?: text
                             answer(l, sub, if (audio != null) "" else said, Visual.NONE, audio = audio, fallbackTranscript = said)
@@ -337,7 +377,7 @@ class Assistant(
                             l.fresh.add(interaction)
                             // Skynet: the question in the language it was said in.
                             if (skynetHears()) l.askedAt[interaction] = System.currentTimeMillis()
-                            val heard = if (skynetHears()) hear(turnEars.wav()) else null
+                            val heard = if (skynetHears()) hear(turnEars, turnEars.wav()) else null
                             heard?.let { l.heardIn[interaction] = it.second }
                             val question = heard?.first ?: asked().ifEmpty { text }
                             val audio = if (wantAudio()) turnEars.wav() else null
@@ -389,7 +429,7 @@ class Assistant(
             l.fresh.add(interaction)
             l.askedAt[interaction] = System.currentTimeMillis()
             say("Skynet: no words for this question from the glasses or the phone; hearing its ${SkynetSpeech.wavMs(audio.size) / 1000} s of audio")
-            val heard = hear(audio)
+            val heard = hear(turnEars, audio)
             val question = heard?.first ?: asked().ifEmpty { return@launch say("Skynet: nothing to answer") }
             heard?.let { l.heardIn[interaction] = it.second }
             l.words.remove(micInteraction)
@@ -863,6 +903,7 @@ class Assistant(
                     l.streamIds[interaction] = stream
                     l.latestStream = stream
                 }
+                if (skynetHears()) say("Skynet: microphone stream header ${payload.toHexString(0, minOf(160, payload.size))}")
                 if (liveAi.active) liveAi.onMicHeader(hex(payload)) else listen(l, interaction)
             }
             // The microphone: Live AI's, or one turn's, which the server may have to recognise itself.
@@ -1225,7 +1266,7 @@ class Assistant(
             scope.launch {
                 if (!followUp && ended != null) withTimeoutOrNull(AUDIO_TAIL_MS) { ended.await() }
                 if (link !== l || interaction in l.closed) return@launch
-                val heard = hear(turnEars?.wav())
+                val heard = hear(turnEars, turnEars?.wav())
                 if (heard != null && heard.second.language != "en") {
                     l.heardIn[interaction] = heard.second
                     dispatch(l, interaction, heard.first, "", null, visual, body, glasses)

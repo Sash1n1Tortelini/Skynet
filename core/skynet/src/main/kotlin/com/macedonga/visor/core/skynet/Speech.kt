@@ -177,4 +177,16 @@ object Speech {
 
     /** A question's loudest sample, 0 to 32768: near 0 is silence, which speech-to-text hears as nothing. */
     fun peak(pcm: ShortArray): Int = pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
+
+    /**
+     * How loud audio is, for the event log: its peak, the share of samples at full scale, and its average loudness.
+     * Speech close to a microphone sits around -30 to -15 dBFS and is almost never at full scale.
+     */
+    fun level(pcm: ShortArray): String {
+        if (pcm.isEmpty()) return "no samples"
+        val clipped = pcm.count { it >= Short.MAX_VALUE || it <= -Short.MAX_VALUE }
+        val rms = kotlin.math.sqrt(pcm.sumOf { it.toDouble() * it } / pcm.size)
+        val dbfs = if (rms < 1) -96.0 else 20 * kotlin.math.log10(rms / 32768.0)
+        return "peak ${peak(pcm)} of 32768, %.1f%% at full scale, loudness %.0f dBFS".format(java.util.Locale.ROOT, clipped * 100.0 / pcm.size, dbfs)
+    }
 }

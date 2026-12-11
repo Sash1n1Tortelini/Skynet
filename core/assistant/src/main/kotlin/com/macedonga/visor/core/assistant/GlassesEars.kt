@@ -14,6 +14,7 @@ import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.macedonga.visor.core.skynet.OggOpus as SkynetOgg
 import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.io.FileOutputStream
 import java.io.IOException
@@ -57,6 +58,13 @@ class GlassesEars(
     private var recordedSamples = 0
     private var takenUntilMs = Long.MIN_VALUE
 
+    // Skynet: the glasses' own Opus packets by their time, and the stream's chunks as they came, kept with the audio.
+    private val packets = ArrayDeque<Pair<Long, ByteArray>>()
+    private val chunks = ArrayDeque<ByteArray>()
+    private var chunkBytes = 0
+    @Volatile
+    private var lastSpan: Pair<Long, Long>? = null
+
     @Volatile
     private var accepting = false
     @Volatile
@@ -88,7 +96,7 @@ class GlassesEars(
             }
             return
         }
-        decoder = runCatching { MicOpusDecoder(onProblem) }.getOrElse {
+        decoder = runCatching { MicOpusDecoder(onProblem) { packet, ms -> if (keepAudio) keepPacket(packet, ms) } }.getOrElse {
             onProblem("no Opus decoder: ${it.message}")
             return
         }
@@ -100,6 +108,7 @@ class GlassesEars(
     /** One chunk from the glasses' s0 microphone stream. */
     fun hear(chunk: ByteArray) {
         if (!accepting) return
+        if (keepAudio) keepChunk(chunk)
         decoder?.decode(chunk, ::take)
     }
 
@@ -160,9 +169,48 @@ class GlassesEars(
             val trimmed = if (trimFrom > 0) all.copyOfRange(trimFrom, all.size) else all
             if (trimmed.size < minMs * RATE / 1000) return null
             takenUntilMs = maxOf(takenUntilMs, end)
+            lastSpan = start to end
             trimmed
         }
         return wav16k(samples)
+    }
+
+    /**
+     * Skynet: the glasses' own Opus packets of what [wav] last gave, as an Ogg file, so speech-to-text hears the
+     * microphone without the phone's decoding. Null when there are none, as with the headset microphone.
+     */
+    fun ogg(): ByteArray? {
+        val (start, end) = lastSpan ?: return null
+        val span = synchronized(packets) {
+            packets.filter { (ms, p) -> ms + SkynetOgg.samples48k(p) / 48 > start && ms <= end }.map { it.second }
+        }
+        return SkynetOgg.mux(span)
+    }
+
+    /** Skynet: what the microphone stream is made of so far, for the event log. */
+    fun summary(): String? = decoder?.summary()
+
+    /** Skynet: the stream's chunks as they came, each after its length as 4 bytes, to check offline. */
+    fun rawStream(): ByteArray? = synchronized(chunks) {
+        if (chunks.isEmpty()) return null
+        val b = ByteBuffer.allocate(chunks.sumOf { 4 + it.size })
+        for (c in chunks) b.putInt(c.size).put(c)
+        b.array()
+    }
+
+    private fun keepPacket(packet: ByteArray, ms: Long) {
+        synchronized(packets) {
+            packets.addLast(ms to packet)
+            while (packets.size > MAX_PACKETS) packets.removeFirst()
+        }
+    }
+
+    private fun keepChunk(chunk: ByteArray) {
+        synchronized(chunks) {
+            chunks.addLast(chunk)
+            chunkBytes += chunk.size
+            while (chunkBytes > MAX_CHUNK_BYTES && chunks.size > 1) chunkBytes -= chunks.removeFirst().size
+        }
     }
 
     private fun keep(samples: ShortArray, ms: Long) {
@@ -369,6 +417,9 @@ class GlassesEars(
         const val MAX_UTTERANCE_MS = 15_000L
         const val MAX_RECORDED_SAMPLES = 30 * RATE
         const val SILENCE_FLOOR = 150
+        // Skynet: 30 s of 10 ms packets, and the raw stream's last megabyte.
+        const val MAX_PACKETS = 3_000
+        const val MAX_CHUNK_BYTES = 1_000_000
         val END = ShortArray(0)
         /** Languages the on-device recogniser turned out not to hold, for the life of the process. */
         val notOnDevice: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -392,11 +443,41 @@ internal fun wav16k(samples: ShortArray): ByteArray {
  * (a plain question, with no time: each packet's own length is counted). Audio-only glasses group their packets:
  * `[u32 LE len][u32 LE ms][5 bytes]`, then `[u32 LE opus len][opus]` up to len (#80).
  */
-internal class MicOpusDecoder(private val onProblem: (String) -> Unit) {
+internal class MicOpusDecoder(
+    private val onProblem: (String) -> Unit,
+    /** Skynet: each Opus packet as it comes, with its time, before the phone decodes it. */
+    private val onPacket: (packet: ByteArray, clockMs: Long) -> Unit = { _, _ -> },
+) {
     private val codec = opusDecoder()
     private val info = MediaCodec.BufferInfo()
     private var odd: ByteArray? = null
     private var told = false
+
+    // Skynet: what the stream is made of, for the event log.
+    private var chunkCount = 0
+    private var lengthFirst = 0
+    private var timed = 0
+    private var groupedRecords = 0
+    private var unparsed = 0
+    private var packetCount = 0
+    private var smallest = Int.MAX_VALUE
+    private var largest = 0
+    private val tocs = LinkedHashMap<Int, Int>()
+    private var firstChunk: ByteArray? = null
+
+    @Synchronized
+    fun summary(): String {
+        val kinds = listOfNotNull(
+            "length-first $lengthFirst".takeIf { lengthFirst > 0 },
+            "timed records $timed".takeIf { timed > 0 },
+            "grouped records $groupedRecords".takeIf { groupedRecords > 0 },
+            "unparsed $unparsed".takeIf { unparsed > 0 },
+        ).joinToString(", ")
+        val codecs = tocs.entries.joinToString(", ") { (toc, n) -> "${SkynetOgg.describe(toc)} x$n" }
+        val sizes = if (packetCount > 0) " of $smallest-$largest bytes" else ""
+        val first = firstChunk?.let { "; first chunk ${it.size} bytes: ${it.toHexString(0, minOf(40, it.size))}" }.orEmpty()
+        return "$chunkCount chunks ($kinds), $packetCount packets$sizes, $codecs$first"
+    }
     @Volatile
     private var closed = false
 
@@ -407,13 +488,17 @@ internal class MicOpusDecoder(private val onProblem: (String) -> Unit) {
     @Synchronized
     fun decode(chunk: ByteArray, onSamples: (samples: ShortArray, clockMs: Long) -> Unit) {
         if (closed) return
+        chunkCount++
+        if (firstChunk == null) firstChunk = chunk
         val b = ByteBuffer.wrap(chunk)
         // A little-endian length read big-endian is far larger than the chunk, so this tells the two apart.
         if (b.remaining() >= 5 && b.getInt(0) in 1..b.remaining() - 4) {
+            lengthFirst++
             while (b.remaining() >= 5) {
                 val n = b.int
                 if (n <= 0 || n > b.remaining()) {
                     if (odd == null) odd = chunk
+                    unparsed++
                     return
                 }
                 val packet = ByteArray(n).also { b.get(it) }
@@ -431,12 +516,16 @@ internal class MicOpusDecoder(private val onProblem: (String) -> Unit) {
             val opusLen = b.int
             b.int
             if (opusLen in 1..b.remaining()) {
+                timed++
                 val packet = ByteArray(opusLen).also { b.get(it) }
                 clockMs = ms
                 decodePacket(packet, ms, onSamples)
             } else if (!grouped(b, at, len, ms, onSamples)) {
                 if (odd == null) odd = chunk
+                unparsed++
                 return
+            } else {
+                groupedRecords++
             }
         }
     }
@@ -464,6 +553,11 @@ internal class MicOpusDecoder(private val onProblem: (String) -> Unit) {
     }
 
     private fun decodePacket(packet: ByteArray, ms: Long, onSamples: (samples: ShortArray, clockMs: Long) -> Unit) {
+        packetCount++
+        smallest = minOf(smallest, packet.size)
+        largest = maxOf(largest, packet.size)
+        if (packet.isNotEmpty()) (packet[0].toInt() and 0xFC).let { tocs[it] = (tocs[it] ?: 0) + 1 }
+        runCatching { onPacket(packet, ms) }
         var t = ms
         runCatching {
             codec.decode16k(packet, ms * 1000, info).forEach {

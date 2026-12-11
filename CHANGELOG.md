@@ -9,6 +9,24 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-11
+
+Skynet hears questions from the glasses' own audio.
+
+### Fixed
+- Skynet still heard every question as nothing. The 1.2.0 log showed why: the audio the phone decoded from the
+  glasses' microphone was the right length but distorted, at full scale, and speech-to-text found no words in it,
+  English or Bulgarian. Skynet now sends speech-to-text the glasses' own Opus audio, packet for packet in an Ogg file,
+  so nothing the phone decodes stands in between; the phone's decoding is only the fallback. The upload is also
+  much smaller than the decoded audio, so the answer can start sooner.
+- The assistant called itself Visor ("Казвам се Visor"). Its name is Skynet, in every language.
+
+### Added
+- When speech-to-text still makes no words of a question, Skynet saves that question's recording to
+  `Download/Skynet` (`skynet-question.ogg`, `skynet-question.wav` and `skynet-microphone.bin`), each replacing the
+  one before, so the cause can be found. The event log also shows what the microphone stream is made of: its
+  format, packet sizes and Opus mode.
+
 ## [1.2.0] - 2026-12-11
 
 Your pair in its real colours without Meta's records, tiles that fit, and releases in one command.
