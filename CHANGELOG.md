@@ -9,6 +9,17 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-11
+
+Conversations in Bulgarian, without "Hey Meta" before every question.
+
+### Added
+- Skynet now hears every question itself also when the glasses run a phone language (Settings, Language and voice,
+  Phone languages). The glasses then leave every question to the phone and keep the conversation open after each
+  answer, as they do in English, so a Bulgarian follow-up needs no "Hey Meta". The phone's own recogniser only marks
+  where a question ends; speech-to-text gives the words and whether they are Bulgarian or English, and the answer is
+  spoken on the glasses in that language. Русский is the phone language that marks Bulgarian questions best.
+
 ## [1.4.0] - 2026-12-11
 
 Ask Skynet to think longer on a harder question.

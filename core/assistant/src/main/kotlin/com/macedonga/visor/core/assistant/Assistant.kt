@@ -530,8 +530,14 @@ class Assistant(
                     l.mux.send(m0, netEvent(EV_START_OF_USER_SPEECH, ThriftWriter().str(1, interaction).i64(2, startMs).done()), messageType = MT_NET_EVENT)
                     l.speechStarted.add(interaction)
                 }
-                say("Heard \"$question\" myself in verified 3p session ${session.id}, turn $interaction")
-                answer(l, interaction, if (audio != null) "" else question, Visual.NONE, audio = audio, fallbackTranscript = question)
+                // Skynet: speech-to-text hears the words and their language, Bulgarian or English, whatever the phone's
+                // recogniser made of them; the recogniser only marks where the question ends.
+                if (skynetHears()) l.askedAt[interaction] = System.currentTimeMillis()
+                val heard = if (skynetHears()) hear(turnEars, turnEars.wav(startMs, speechEnd)) else null
+                heard?.let { l.heardIn[interaction] = it.second }
+                val said = heard?.first ?: question
+                say("Heard \"$said\" myself in verified 3p session ${session.id}, turn $interaction")
+                answer(l, interaction, if (audio != null) "" else said, Visual.NONE, audio = audio, fallbackTranscript = said)
             } catch (cancel: CancellationException) {
                 synchronized(session) { if (session.joining === held) session.joining = null }
                 l.end(session)
@@ -1343,12 +1349,23 @@ class Assistant(
         if (l.foreign) {
             val heard = l.recognitionDone
             val mic = l.listening ?: interaction
+            val turnEars = l.earsOf[mic] ?: ears
             val glasses = toolbox(l, m)
             // The question has ended. In a follow-up the glasses keep the microphone open past it, and the phone's
             // recogniser gives its words only at the end of the audio, so it is told the end here.
             ears?.finish()
             scope.launch {
                 withTimeoutOrNull(HEARD_WAIT_MS) { heard.await() }
+                // Skynet: speech-to-text hears the question in Bulgarian or English, whatever the phone's recogniser
+                // made of it.
+                if (skynetHears()) {
+                    l.askedAt[interaction] = System.currentTimeMillis()
+                    val own = hear(turnEars, turnEars?.wav())
+                    if (own != null) {
+                        l.heardIn[interaction] = own.second
+                        return@launch dispatch(l, interaction, own.first, "", null, visual, body, glasses)
+                    }
+                }
                 val text = l.words[mic]?.joinToString(" ")?.trim().orEmpty()
                 val language = l.locale.getDisplayLanguage(Locale.ENGLISH)
                 if (text.isEmpty() || isWakeWordOnly(text)) {
