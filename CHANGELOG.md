@@ -8,6 +8,19 @@ below becomes its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.0.0-beta.3] - 2026-12-11
+
+### Fixed
+- "What am I looking at?" got no photo on Gen 1: the glasses ignore the phone's shutter unless Meta's Robusta switch
+  is on, and Skynet turned it on only for Developer mode, voice photos and camera apps. It now stays on while
+  "Use the camera" is on. The first time, Skynet reads the glasses' settings once (a minute or two after they
+  connect) and then turns the switch on; the event log shows "letting the glasses take photos for the phone".
+- Until the switch is on, a question about what you see no longer waits 5 s for a photo that cannot come: the answer
+  says the glasses are still being set up and to ask again in a minute. If the glasses cannot read out their
+  settings or have no such switch, the event log says so.
+- The event log gave the shutter's full wait ("no photo by the shutter in 7 s") even when it stopped sooner; it now
+  shows the real time.
+
 ## [1.0.0-beta.2] - 2026-12-11
 
 First published test build for the glasses: everything listed under 1.0.0-beta.1, plus the fix below.

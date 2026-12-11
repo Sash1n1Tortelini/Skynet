@@ -57,4 +57,38 @@ object Photo {
 
     /** How long to wait for the question's photo to show up in the list, to delete it from the glasses. */
     const val CLEANUP_LIST_MS = 30_000L
+
+    /**
+     * The glasses take a photo for the phone (the shutter) only with Meta's Robusta switch on. Skynet keeps it on
+     * while the assistant may use the camera, besides Visor's reasons (Developer mode, voice photos, camera apps).
+     */
+    fun needsSwitch(camera: Boolean, voicePhotos: Boolean): Boolean = camera || voicePhotos
+
+    /** Where the Robusta switch stands, as Skynet last read or wrote it. */
+    enum class Switch {
+        ON,
+        /** The glasses' settings were never read: Skynet reads them once, a minute or two after they connect. */
+        NOT_READ,
+        /** The glasses send no settings to read (no light report), so the switch cannot be set. */
+        UNREADABLE,
+        /** Their firmware has no such switch. */
+        MISSING,
+        /** Read and off: Skynet turns it on shortly after the glasses connect. */
+        OFF,
+    }
+
+    fun switch(read: Boolean, unreadable: Boolean, present: Boolean, on: Boolean): Switch = when {
+        !read -> if (unreadable) Switch.UNREADABLE else Switch.NOT_READ
+        !present -> Switch.MISSING
+        on -> Switch.ON
+        else -> Switch.OFF
+    }
+
+    /** Why the shutter cannot take the photo, for the log and for the answer; null when it can. */
+    fun whyNoShutter(switch: Switch): String? = when (switch) {
+        Switch.ON -> null
+        Switch.NOT_READ, Switch.OFF -> "the glasses are still being set up to take photos for the phone; ask again in a minute"
+        Switch.UNREADABLE -> "the glasses do not share their settings, so Skynet cannot let them take photos for the phone"
+        Switch.MISSING -> "these glasses have no setting that lets them take photos for the phone"
+    }
 }

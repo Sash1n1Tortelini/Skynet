@@ -511,6 +511,8 @@ class Assistant(
         val onFrameKillswitch = ConcurrentHashMap<String, Any>()
         // Skynet: ev73 went unanswered on this link, so later questions go straight to the shutter.
         @Volatile var ev73Ignored = false
+        // Skynet: why the shutter took no photo for a question, so the answer can say it.
+        val noPhotoWhy = ConcurrentHashMap<String, String>()
         // Questions typed or handwritten on the Display (ev341): no microphone, so no stream id for the phone's voice.
         val written: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     }
@@ -1477,12 +1479,15 @@ class Assistant(
         } else null
         // The glasses' OCR of the photo they took comes just after the question; a model without vision has only this.
         val read = if (visual.glassesCaptured) withTimeoutOrNull(OCR_WAIT_MS) { l.ocrOf(interaction).await() } else null
+        val noPhotoWhy = l.noPhotoWhy.remove(interaction)
         val note = listOfNotNull(
             (if (alwaysPhoto && !visual.glassesCaptured && !visual.glassesWantImage) {
                 "A photo from the glasses was requested with this question, but it did not arrive; mention that only if the question needs what the wearer sees."
             } else {
                 "The wearer seems to ask about what they see, but the photo from the glasses did not arrive; say so briefly."
             }).takeIf { visualQuestion && image == null && read.isNullOrBlank() },
+            noPhotoWhy?.let { "Why there is no photo, to pass on in a few words: $it." }
+                .takeIf { visualQuestion && image == null && read.isNullOrBlank() },
             read?.takeIf { it.isNotBlank() }?.let { "The glasses' OCR read this text in what the wearer sees, line by line, with errors: ${it.take(MAX_OCR)}" },
             "The phone heard this question, wake word and all: its first words may be ${customWakePhrase?.let { "\"Hey Meta\" or \"$it\"" } ?: "\"Hey Meta\""} misheard, even as a number. Leave them out."
                 .takeIf { l.foreign && audio == null },
@@ -1895,7 +1900,7 @@ class Assistant(
             val route = SkynetPhoto.route(visual.glassesCaptured, l.ev73Ignored, shutterPhoto != null)
             if (route == SkynetPhoto.Route.SHUTTER) {
                 say("Skynet: these glasses ignore ev73; taking the photo with the shutter")
-                return byShutter(waiting)
+                return byShutter(l, waiting)
             }
             if (!visual.glassesCaptured) {
                 val m0 = l.m0 ?: return null
@@ -1917,7 +1922,7 @@ class Assistant(
                     "airship ${waiting.count("airship")}, ev74 ${waiting.count("ev74")}, ev65 ${waiting.count("ev65")}")
                 if (route == SkynetPhoto.Route.EV73_THEN_SHUTTER) {
                     if (SkynetPhoto.ev73Ignored(waiting.count("ev74"))) l.ev73Ignored = true
-                    return byShutter(waiting)
+                    return byShutter(l, waiting)
                 }
             }
             return image
@@ -1927,7 +1932,7 @@ class Assistant(
     }
 
     /** Skynet: the photo by the shutter, or whatever still lands on svc53 or airship meanwhile. One photo per question. */
-    private suspend fun byShutter(waiting: PendingImage): ByteArray? {
+    private suspend fun byShutter(l: Link, waiting: PendingImage): ByteArray? {
         val take = shutterPhoto ?: return null
         val started = System.currentTimeMillis()
         val image = withTimeoutOrNull(SkynetPhoto.SHUTTER_WAIT_MS) {
@@ -1939,6 +1944,7 @@ class Assistant(
                         throw cancel
                     } catch (error: Exception) {
                         say("Skynet: shutter photo failed: ${error.message}")
+                        l.noPhotoWhy[waiting.interaction] = error.message ?: "the glasses did not take the photo"
                         null
                     }
                 }
@@ -1950,7 +1956,7 @@ class Assistant(
             }
         }
         say(if (image != null) "Skynet: photo by the shutter in ${System.currentTimeMillis() - started} ms, ${image.size / 1000} KB"
-            else "Skynet: no photo by the shutter in ${SkynetPhoto.SHUTTER_WAIT_MS / 1000} s")
+            else "Skynet: no photo by the shutter after ${System.currentTimeMillis() - started} ms")
         return image
     }
 

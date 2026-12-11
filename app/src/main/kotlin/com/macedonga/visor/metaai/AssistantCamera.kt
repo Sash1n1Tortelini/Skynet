@@ -58,11 +58,18 @@ class AssistantCamera @Inject constructor(
      * Skynet: the photo for a question about what the wearer sees, for glasses that ignore ev73 (Gen 1). Taken like
      * "take a photo", then its small JPEG, which the glasses push over Bluetooth on their own or send when asked. No
      * Wi-Fi, one photo. It is then deleted from the glasses and never imported: the diary keeps the JPEG with the
-     * question, nothing lands in the gallery.
+     * question, nothing lands in the gallery. The glasses ignore the shutter unless Meta's Robusta switch is on, which
+     * [com.macedonga.visor.outside.DeveloperMode] keeps on while "Use the camera" is.
      */
     suspend fun look(): ByteArray? {
         check(connection.state.value.link == LinkState.READY) { "the glasses are not connected" }
         check(connection.state.value.device?.camera != CAMERA_VIDEO_STARTED) { "the glasses are recording a video" }
+        val settings = glassesConfig.state.value
+        val switch = Photo.switch(
+            read = settings.params.isNotEmpty(), unreadable = settings.unserved,
+            present = ROBUSTA in settings.params, on = settings.values[ROBUSTA] == true,
+        )
+        Photo.whyNoShutter(switch)?.let { error(it) }
         val knownCaptures = media.captures.value.mapTo(HashSet()) { it.handle }
         // A listing can fetch older captures' previews too: only one for no capture known before counts.
         val knownPreviews = media.previews.value.keys + media.captures.value.flatMap { c -> c.assets.map { it.id } }.toSet()

@@ -53,6 +53,35 @@ class PhotoTest {
     }
 
     @Test
+    fun cameraUseKeepsTheSwitchOn() {
+        assertTrue(Photo.needsSwitch(camera = true, voicePhotos = false))
+        assertTrue(Photo.needsSwitch(camera = false, voicePhotos = true))
+        assertFalse(Photo.needsSwitch(camera = false, voicePhotos = false))
+    }
+
+    @Test
+    fun switchState() {
+        assertEquals(Photo.Switch.ON, Photo.switch(read = true, unreadable = false, present = true, on = true))
+        assertEquals(Photo.Switch.OFF, Photo.switch(read = true, unreadable = false, present = true, on = false))
+        assertEquals(Photo.Switch.MISSING, Photo.switch(read = true, unreadable = false, present = false, on = false))
+        assertEquals(Photo.Switch.NOT_READ, Photo.switch(read = false, unreadable = false, present = false, on = false))
+        assertEquals(Photo.Switch.UNREADABLE, Photo.switch(read = false, unreadable = true, present = false, on = false))
+        // A value saved from an earlier write does not count while the settings themselves were never read.
+        assertEquals(Photo.Switch.NOT_READ, Photo.switch(read = false, unreadable = false, present = false, on = true))
+        // Settings read before the glasses stopped serving reports still hold.
+        assertEquals(Photo.Switch.ON, Photo.switch(read = true, unreadable = true, present = true, on = true))
+    }
+
+    @Test
+    fun onlyAnOnSwitchLetsTheShutterTry() {
+        assertEquals(null, Photo.whyNoShutter(Photo.Switch.ON))
+        for (s in Photo.Switch.entries - Photo.Switch.ON) {
+            val why = Photo.whyNoShutter(s)
+            assertTrue("$s needs a reason", !why.isNullOrBlank())
+        }
+    }
+
+    @Test
     fun waitsFitTheGlassesBudget() {
         // ev73's short wait plus the shutter leave the model and the voice their time before the glasses give up.
         assertTrue(Photo.EV73_WAIT_MS + Photo.SHUTTER_WAIT_MS <= Photo.GLASSES_BUDGET_MS)

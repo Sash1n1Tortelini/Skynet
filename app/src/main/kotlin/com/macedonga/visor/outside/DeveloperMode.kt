@@ -22,6 +22,7 @@ import com.macedonga.visor.core.media.GlassesConfig
 import com.macedonga.visor.core.media.Kept
 import com.macedonga.visor.core.media.MediaImport
 import com.macedonga.visor.core.session.LinkState
+import com.macedonga.visor.core.skynet.Photo as SkynetPhoto
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.outside.DeveloperIntents as I
 import com.macedonga.visor.kit.protocol.Scope
@@ -55,7 +56,8 @@ const val ROBUSTA = "wearables_robusta.demo_enabled"
  * Developer mode: other apps work the glasses' camera and import through [DeveloperIntents] and hear of each capture,
  * and the VDK's adb socket opens. The glasses take a photo for the phone only with Meta's Robusta demo switch on, so
  * the mode turns it on and, when it ends, off. Voice photos and VDK apps holding the camera scope need the same
- * switch, so it stays on while any of them wants it.
+ * switch, so it stays on while any of them wants it. Skynet: so does the assistant's camera ("Use the camera"),
+ * whose photo for a question comes from the shutter on glasses that ignore ev73.
  */
 @Singleton
 class DeveloperMode @Inject constructor(
@@ -210,7 +212,7 @@ class DeveloperMode @Inject constructor(
             var upAt = 0L
             val ready = connection.state.map { it.link == LinkState.READY }.distinctUntilChanged()
                 .onEach { if (it) upAt = SystemClock.elapsedRealtime() }
-            val photos = assistant.config.map { it.voicePhotos }.distinctUntilChanged()
+            val photos = assistant.config.map { SkynetPhoto.needsSwitch(camera = it.vision, voicePhotos = it.voicePhotos) }.distinctUntilChanged()
             // Apps, computers and web apps alike: a phone-asked photo needs the switch for each of them.
             val kitCamera = combine(kitGrants.all, networkClients.all, webApps.grants) { apps, clients, web ->
                 apps.keys.any { Scope.CAMERA in kitGrants.scopesOf(it) } || clients.any { Scope.CAMERA in it.scopes } ||
@@ -316,10 +318,17 @@ class DeveloperMode @Inject constructor(
         if (config.state.value.params.isEmpty()) {
             // A switch Visor never read, it never turned on.
             if (!on) return
-            if (!config.readOnce(READ_MS) { log.add("Developer mode: reading the glasses' configuration once") }) return
+            if (!config.readOnce(READ_MS) { log.add("Developer mode: reading the glasses' configuration once") }) {
+                log.add("Skynet: could not read the glasses' configuration, so they cannot take photos for the phone")
+                return
+            }
         }
         val state = config.state.first { it.busy == null }
-        if (ROBUSTA !in state.params || (state.values[ROBUSTA] == true) == on) return
+        if (ROBUSTA !in state.params) {
+            if (on) log.add("Skynet: these glasses have no $ROBUSTA switch, so they cannot take photos for the phone")
+            return
+        }
+        if ((state.values[ROBUSTA] == true) == on) return
         log.add(if (on) "Developer mode: letting the glasses take photos for the phone" else "Developer mode: the glasses no longer take photos for the phone")
         config.apply(mapOf(ROBUSTA to on))
         withTimeoutOrNull(WRITE_MS) { config.state.first { s -> s.busy == null && s.values[ROBUSTA] == on } }
