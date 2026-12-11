@@ -9,6 +9,18 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-11
+
+Answers come sooner.
+
+### Fixed
+- Claude thought at its highest effort before every answer, as its current models do unless told otherwise, which
+  added seconds to each one. It is now asked for low effort, as ChatGPT, OpenAI and Gemini already were; a Claude model
+  without effort levels is asked without it.
+- A Bulgarian question the glasses close was heard only after a 3 s wait meant for questions the glasses still pass on.
+  It is now heard the moment they close it.
+- The event log says how long the model and the voice took for each answer, so a slow step shows.
+
 ## [1.3.0] - 2026-12-11
 
 Skynet answers the Bulgarian questions the glasses drop.

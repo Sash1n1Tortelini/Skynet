@@ -421,7 +421,9 @@ class Assistant(
         // can be while both listen for English, still has its audio, and speech-to-text hears it. Never with direct audio on.
         if (skynetHears()) scope.launch {
             ended.await()
-            delay(QUESTION_GRACE_MS)
+            // A turn the glasses closed will get no question from them any more, so it is heard at once; any other
+            // waits the grace for its question.
+            withTimeoutOrNull(QUESTION_GRACE_MS) { while (l.partnerInteraction(micInteraction) !in l.closed) delay(CLOSED_POLL_MS) }
             val interaction = l.partnerInteraction(micInteraction)
             if (link !== l || interaction in l.partnerTurns || interaction in l.claimed) return@launch
             // The glasses closed it without a question, as they do most Bulgarian ones: heard anyway, and a Bulgarian
@@ -1684,6 +1686,7 @@ class Assistant(
         // Without simplified forwarding the VARM follows the audio, and the glasses keep waiting for it until then.
         if (l.simplified && interaction !in l.partnerTurns) waiting.cancel()
         val modelMs = System.currentTimeMillis() - started
+        if (problem.isEmpty()) say("The model answered in $modelMs ms")
         if (problem.isNotEmpty()) say("The model did not answer: $problem")
         if (interaction in l.closed || (interaction in l.partnerTurns && (link !== l || !l.partnerCanAnswer(interaction)))) {
             waiting.cancel()
@@ -2188,9 +2191,10 @@ class Assistant(
         val c = store.config.value
         if (c.tts == TtsPath.CLOUD) {
             try {
+                val asked = System.currentTimeMillis()
                 val audio = withTimeoutOrNull(CLOUD_SPEECH_WAIT_MS) { cloudSpeech(c, text, locale.language.ifEmpty { null }) }
                     ?: throw SpeechError("no answer in ${CLOUD_SPEECH_WAIT_MS / 1000} s")
-                say("Speech: ${text.length} characters from ${c.ttsModel}")
+                say("Speech: ${text.length} characters from ${c.ttsModel} in ${System.currentTimeMillis() - asked} ms")
                 return voice.encode(audio)
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -2427,6 +2431,7 @@ class Assistant(
             Reply(fallback(locale))
         }
         val modelMs = System.currentTimeMillis() - started
+        if (problem.isEmpty()) say("The model answered in $modelMs ms")
         update(interaction) {
             it.copy(answer = reply.text.ifEmpty { reply.actions.asAnswer() }, problem = problem, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions)
         }
@@ -2574,6 +2579,7 @@ class Assistant(
         // svc15's statuses for a channel its restarted assistant closed.
         val CHANNEL_GONE = setOf(0xc002, 0xc010)
         const val QUESTION_GRACE_MS = 3_000L
+        const val CLOSED_POLL_MS = 100L
         const val AUDIO_TAIL_MS = 400L
         const val UNCLAIMED_AUDIO_MS = 900L
         // How long a 3p turn waits for the rest of its question before it is answered.

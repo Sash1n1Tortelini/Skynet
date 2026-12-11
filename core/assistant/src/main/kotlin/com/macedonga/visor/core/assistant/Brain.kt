@@ -440,11 +440,21 @@ class Brain(
             tools.put(JSONObject().put("name", name).put("description", help).put("input_schema", input))
         }
         var said = ""
+        // Skynet: a short think keeps a spoken answer quick, as with the other providers. Claude's current models think
+        // at high effort unless told otherwise; a model without effort refuses it, and is then asked without.
+        val effortKey = "claude effort $model"
         repeat(MAX_TOOL_ROUNDS) {
             // Current models think before they answer, and the thinking counts toward max_tokens.
             val body = JSONObject().put("model", model).put("max_tokens", tokens + THINKING_TOKENS).put("system", system).put("messages", messages)
             if (tools.length() > 0) body.put("tools", tools)
-            val answer = post("$ANTHROPIC_API/messages", anthropicHeaders(c.apiKey), body)
+            val url = "$ANTHROPIC_API/messages"
+            val answer = if (effortKey in refused) post(url, anthropicHeaders(c.apiKey), body) else try {
+                post(url, anthropicHeaders(c.apiKey), JSONObject(body.toString()).put("output_config", JSONObject().put("effort", "low")))
+            } catch (error: IllegalStateException) {
+                if (!EFFORT_REFUSED.containsMatchIn(error.message.orEmpty())) throw error
+                refused += effortKey
+                post(url, anthropicHeaders(c.apiKey), body)
+            }
             val blocks = answer.getJSONArray("content")
             val list = blocks.objects()
             // With web search the answer is split into several text blocks around the citations.
@@ -841,6 +851,7 @@ class Brain(
         // A request the server turned down as written, not a key, a limit or an outage.
         val SEARCH_REFUSED = Regex("^the model answered (400|404|422):")
         val REASONING_REFUSED = Regex("reasoning|encrypted|include|thinking", RegexOption.IGNORE_CASE)
+        val EFFORT_REFUSED = Regex("effort|output_config", RegexOption.IGNORE_CASE)
         val NAMESPACE_REFUSED = Regex("namespace", RegexOption.IGNORE_CASE)
         const val NAMESPACE = "visor"
         const val PLAN_FLAT = "plan flat tools"
