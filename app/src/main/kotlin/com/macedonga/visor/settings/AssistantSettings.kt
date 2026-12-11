@@ -66,6 +66,7 @@ import com.macedonga.visor.core.assistant.speechVoices
 import com.macedonga.visor.core.assistant.mcp.McpHub
 import com.macedonga.visor.core.design.Visor
 import com.macedonga.visor.core.settings.GlassesSettings
+import com.macedonga.visor.core.skynet.Speech
 import com.macedonga.visor.language.VOICE_KEY
 import com.macedonga.visor.language.isPhoneVoice
 import com.macedonga.visor.language.ownName
@@ -458,13 +459,14 @@ fun AssistantSettingsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = 
                     if (config.tts == TtsPath.CLOUD) row {
                         ValueRow(
                             stringResource(R.string.ai_tts_voice),
-                            config.ttsVoice.ifEmpty { stringResource(R.string.ai_tts_voice_default) },
+                            config.ttsVoiceName.ifEmpty { config.ttsVoice }.ifEmpty { stringResource(R.string.ai_tts_voice_default) },
                             onClick = { sheet = "tts_voice" },
                         )
                     } else null,
                     if (config.tts == TtsPath.CLOUD) row {
-                        // A sample sentence on the phone's speaker: no model and no glasses.
+                        // A sample sentence on the phone's speaker: no model and no glasses. Skynet: in both its languages.
                         val sample = stringResource(R.string.ai_tts_sample)
+                        val sampleBg = stringResource(R.string.skynet_tts_sample_bg)
                         RowFrame(
                             stringResource(R.string.ai_tts_try),
                             onClick = if (!ttsTrying) ({
@@ -472,7 +474,8 @@ fun AssistantSettingsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = 
                                 ttsTrying = true
                                 scope.launch {
                                     try {
-                                        previewSpeech(config, sample)
+                                        previewSpeech(config, sample, "en")
+                                        previewSpeech(config, sampleBg, "bg")
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
@@ -649,7 +652,7 @@ fun AssistantSettingsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = 
         )
         "tts_voice" -> VoiceSheet(
             config.ttsBaseUrl, config.ttsApiKey, config.ttsModel, config.ttsVoice,
-            onPick = { name -> model.store.update { it.copy(ttsVoice = name) } }, onDismiss = { sheet = null },
+            onPick = { id, name -> model.store.update { it.copy(ttsVoice = id, ttsVoiceName = name) } }, onDismiss = { sheet = null },
         )
         "model", "lines" -> {
             val lines = sheet == "lines"
@@ -864,18 +867,21 @@ private fun ModelSheet(title: String, check: KeyCheck, current: String, emptyLab
     }
 }
 
-/** The speech service's own voices when it lists them, else a typed voice ID (#154). */
+/**
+ * The speech service's own voices when it lists them, else a typed voice ID (#154). Skynet: by name, Bulgarian
+ * speakers first; ElevenLabs has no default voice, so none is offered there.
+ */
 @Composable
-private fun VoiceSheet(baseUrl: String, apiKey: String, ttsModel: String, current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun VoiceSheet(baseUrl: String, apiKey: String, ttsModel: String, current: String, onPick: (id: String, name: String) -> Unit, onDismiss: () -> Unit) {
     val title = stringResource(R.string.ai_tts_voice)
-    var voices by remember { mutableStateOf<List<String>?>(null) }
+    var voices by remember { mutableStateOf<List<Speech.Voice>?>(null) }
     var typing by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     LaunchedEffect(baseUrl, apiKey, ttsModel) {
         voices = speechVoices(AssistantConfig(ttsBaseUrl = baseUrl, ttsApiKey = apiKey, ttsModel = ttsModel))
     }
     if (typing || voices?.isEmpty() == true) {
-        TextSheet(title, current, onSave = { onPick(it.trim()) }, onDismiss = onDismiss, hint = "voice-id")
+        TextSheet(title, current, onSave = { onPick(it.trim(), "") }, onDismiss = onDismiss, hint = "voice-id")
         return
     }
     VisorSheet(onDismiss) {
@@ -889,13 +895,32 @@ private fun VoiceSheet(baseUrl: String, apiKey: String, ttsModel: String, curren
             return@VisorSheet
         }
         if (list.size > 10) SearchField(query, { query = it }, stringResource(R.string.settings_filter), Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp))
-        val needle = query.trim().lowercase()
-        val shown = list.filter { needle.isEmpty() || needle in it.lowercase() }
+        val shown = list.filter { Speech.voiceMatches(it, query) }
         LazyColumn(Modifier.heightIn(max = 560.dp)) {
-            if (needle.isEmpty()) item { ModelRow(stringResource(R.string.ai_tts_voice_default), null, current.isBlank()) { onPick(""); onDismiss() } }
-            items(shown.size) { i -> ModelRow(shown[i], null, shown[i] == current) { onPick(shown[i]); onDismiss() } }
+            if (query.isBlank() && !isElevenLabs(baseUrl)) {
+                item { ModelRow(stringResource(R.string.ai_tts_voice_default), null, current.isBlank()) { onPick("", ""); onDismiss() } }
+            }
+            items(shown.size) { i ->
+                val voice = shown[i]
+                VoiceRow(voice, voice.id == current) {
+                    onPick(voice.id, voice.name.takeIf { it != voice.id }.orEmpty())
+                    onDismiss()
+                }
+            }
             item { ModelRow(stringResource(R.string.ai_other_voice), null, false) { typing = true } }
         }
+    }
+}
+
+/** A voice by its name, with what it speaks and sounds like under it. */
+@Composable
+private fun VoiceRow(voice: Speech.Voice, on: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().semantics { selected = on }.clickable(onClick = onClick).padding(horizontal = SIDE, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(voice.name, style = Visor.type.body, color = Visor.colors.textPrimary)
+            Speech.voiceDetail(voice).takeIf { it.isNotEmpty() }?.let { Text(it, style = Visor.type.label, color = Visor.colors.textSecondary) }
+        }
+        if (on) Icon(VisorIcons.Check, null, Modifier.padding(start = 12.dp).size(22.dp), tint = Color.White)
     }
 }
 

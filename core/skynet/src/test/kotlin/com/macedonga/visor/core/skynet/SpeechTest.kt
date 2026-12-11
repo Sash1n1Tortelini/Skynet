@@ -82,6 +82,54 @@ class SpeechTest {
     }
 
     @Test
+    fun voicesUrlIsV2() {
+        assertEquals("https://api.elevenlabs.io/v2/voices?page_size=100", Speech.elevenLabsVoicesUrl("https://api.elevenlabs.io/v1"))
+        assertEquals("https://api.elevenlabs.io/v2/voices?page_size=100", Speech.elevenLabsVoicesUrl(" https://api.elevenlabs.io/v1/ ", ""))
+        assertEquals(
+            "https://api.eu.residency.elevenlabs.io/v2/voices?page_size=100&next_page_token=a%2Bb%3D",
+            Speech.elevenLabsVoicesUrl("https://api.eu.residency.elevenlabs.io/v1", "a+b="),
+        )
+    }
+
+    @Test
+    fun languagesAsElevenLabsNamesThem() {
+        assertEquals("bg", Speech.languageCode("bg"))
+        assertEquals("bg", Speech.languageCode("Bulgarian"))
+        assertEquals("bg", Speech.languageCode(null, "bg-BG"))
+        assertEquals("bg", Speech.languageCode("bul", "BG_bg"))
+        assertEquals("en", Speech.languageCode("en", "en-US"))
+        assertEquals("en", Speech.languageCode("English"))
+        assertEquals("de", Speech.languageCode("de", "de-DE"))
+        assertNull(Speech.languageCode(null, null))
+        assertNull(Speech.languageCode("  "))
+    }
+
+    @Test
+    fun bulgarianVoicesComeFirst() {
+        val voices = listOf(
+            Speech.Voice("1", "Adam", setOf("en")),
+            Speech.Voice("2", "Мария", setOf("bg", "en")),
+            Speech.Voice("3", "bella", setOf("en")),
+            Speech.Voice("4", "Георги", setOf("bg")),
+            Speech.Voice("2", "Мария again", setOf("bg")),
+            Speech.Voice("", "no id"),
+        )
+        assertEquals(listOf("4", "2", "1", "3"), Speech.voiceOrder(voices).map { it.id })
+    }
+
+    @Test
+    fun voiceDetailAndSearch() {
+        val voice = Speech.Voice("xyz", "Maria", setOf("bg", "en"), listOf("bulgarian", "female", " ", "premade"))
+        assertEquals("Bulgarian · female · premade", Speech.voiceDetail(voice))
+        assertEquals("", Speech.voiceDetail(Speech.Voice("a", "A")))
+        assertTrue(Speech.voiceMatches(voice, "bulg"))
+        assertTrue(Speech.voiceMatches(voice, " MAR "))
+        assertTrue(Speech.voiceMatches(voice, "xy"))
+        assertTrue(Speech.voiceMatches(voice, ""))
+        assertFalse(Speech.voiceMatches(voice, "german"))
+    }
+
+    @Test
     fun pcmIsLittleEndian() {
         val bytes = byteArrayOf(0x01, 0x00, 0xff.toByte(), 0x7f, 0x00, 0x80.toByte(), 0xff.toByte(), 0xff.toByte(), 0x42)
         assertArrayEquals(shortArrayOf(1, Short.MAX_VALUE, Short.MIN_VALUE, -1), Speech.pcm16le(bytes))

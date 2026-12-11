@@ -53,7 +53,7 @@ suspend fun cloudSpeech(config: AssistantConfig, text: String, language: String?
  * `{"voices": ["alba", ...]}`, or LocalAI's `{"data": [{"model": ..., "voices": [...]}]}` (from #155). Empty when it
  * has no list, and the voice is then typed in.
  */
-suspend fun speechVoices(config: AssistantConfig): List<String> = withContext(Dispatchers.IO) {
+suspend fun speechVoices(config: AssistantConfig): List<Speech.Voice> = withContext(Dispatchers.IO) {
     val base = config.ttsBaseUrl.trim().trimEnd('/')
     if (base.isEmpty()) return@withContext emptyList()
     if (isElevenLabs(base)) return@withContext elevenLabsVoices(config, base)
@@ -79,7 +79,7 @@ suspend fun speechVoices(config: AssistantConfig): List<String> = withContext(Di
                 is JSONObject -> v.optString("id").ifBlank { v.optString("voice_id") }.ifBlank { v.optString("name") }
                 else -> null
             }?.takeIf { it.isNotBlank() }
-        }.distinct()
+        }.distinct().map { Speech.Voice(it, it) }
     } catch (_: java.io.IOException) {
         emptyList()
     } catch (_: org.json.JSONException) {
@@ -89,8 +89,8 @@ suspend fun speechVoices(config: AssistantConfig): List<String> = withContext(Di
     }
 }
 
-/** Says [line] in the cloud voice on this phone's speaker: no model and no glasses. */
-suspend fun previewSpeech(config: AssistantConfig, line: String) = playAloud(cloudSpeech(config, line))
+/** Says [line] in the cloud voice on this phone's speaker: no model and no glasses. [language] as for [cloudSpeech]. */
+suspend fun previewSpeech(config: AssistantConfig, line: String, language: String? = null) = playAloud(cloudSpeech(config, line, language))
 
 // WAV, not raw PCM: its header carries the rate, whatever the service samples at.
 private fun body(config: AssistantConfig, text: String, shape: SpeechShape): JSONObject = when (shape) {
@@ -185,24 +185,55 @@ private suspend fun elevenLabs(config: AssistantConfig, base: String, text: Stri
     return SpeechPcm(Speech.pcm16le(bytes), Speech.ELEVENLABS_RATE)
 }
 
-/** The account's voices as "id", the way the voice field takes them; empty when the key cannot list them. */
-private fun elevenLabsVoices(config: AssistantConfig, base: String): List<String> {
-    val http = URL("$base/voices").openConnection() as HttpURLConnection
-    return try {
-        http.connectTimeout = 8_000
-        http.readTimeout = 10_000
-        http.instanceFollowRedirects = false
-        if (config.ttsApiKey.isNotBlank()) http.setRequestProperty("xi-api-key", config.ttsApiKey.trim())
-        if (http.responseCode !in 200..299) return emptyList()
-        val list = JSONObject(http.inputStream.use { it.readBytes().decodeToString() }).optJSONArray("voices") ?: return emptyList()
-        (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("voice_id")?.takeIf(String::isNotBlank) }.distinct()
-    } catch (_: java.io.IOException) {
-        emptyList()
-    } catch (_: org.json.JSONException) {
-        emptyList()
-    } finally {
-        http.disconnect()
+/**
+ * The account's voices (its own, and those added from the Voice Library), by name, Bulgarian speakers first; empty
+ * when the key cannot list them, and the voice id is then typed in.
+ */
+private fun elevenLabsVoices(config: AssistantConfig, base: String): List<Speech.Voice> {
+    val voices = ArrayList<Speech.Voice>()
+    var token: String? = null
+    repeat(Speech.VOICE_PAGES) {
+        val http = URL(Speech.elevenLabsVoicesUrl(base, token)).openConnection() as HttpURLConnection
+        try {
+            http.connectTimeout = 8_000
+            http.readTimeout = 10_000
+            http.instanceFollowRedirects = false
+            if (config.ttsApiKey.isNotBlank()) http.setRequestProperty("xi-api-key", config.ttsApiKey.trim())
+            if (http.responseCode !in 200..299) return Speech.voiceOrder(voices)
+            val page = JSONObject(http.inputStream.use { it.readBytes().decodeToString() })
+            val list = page.optJSONArray("voices") ?: return Speech.voiceOrder(voices)
+            for (i in 0 until list.length()) list.optJSONObject(i)?.let { voices += elevenLabsVoice(it) }
+            token = page.optString("next_page_token").takeIf { page.optBoolean("has_more") && it.isNotBlank() && it != "null" }
+                ?: return Speech.voiceOrder(voices)
+        } catch (_: java.io.IOException) {
+            return Speech.voiceOrder(voices)
+        } catch (_: org.json.JSONException) {
+            return Speech.voiceOrder(voices)
+        } finally {
+            http.disconnect()
+        }
     }
+    return Speech.voiceOrder(voices)
+}
+
+private fun elevenLabsVoice(v: JSONObject): Speech.Voice {
+    val labels = v.optJSONObject("labels")
+    fun label(key: String) = labels?.optString(key)?.takeIf { it.isNotBlank() && it != "null" }
+    val verified = v.optJSONArray("verified_languages")
+    val languages = buildSet<String> {
+        for (i in 0 until (verified?.length() ?: 0)) {
+            val l = verified?.optJSONObject(i) ?: continue
+            Speech.languageCode(l.optString("language"), l.optString("locale"))?.let { add(it) }
+        }
+        Speech.languageCode(label("language"))?.let { add(it) }
+    }
+    val id = v.optString("voice_id")
+    return Speech.Voice(
+        id = id,
+        name = v.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: id,
+        languages = languages,
+        traits = listOfNotNull(label("accent"), label("gender"), v.optString("category").takeIf { it.isNotBlank() && it != "null" }),
+    )
 }
 
 /**

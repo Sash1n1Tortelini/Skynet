@@ -32,6 +32,8 @@ data class AssistantConfig(
     val ttsApiKey: String = "",
     val ttsModel: String = "",
     val ttsVoice: String = "",
+    // Skynet: the voice's name as the service lists it, shown instead of its id; empty for a typed id.
+    val ttsVoiceName: String = "",
     // No spoken answer when every tool the model used did what was asked, such as music that now plays.
     val quietAfterActions: Boolean = false,
     // The language the wearer speaks, as a BCP 47 tag, when the glasses have no pack for it; empty, the glasses' own.
@@ -305,6 +307,7 @@ class AssistantConfigStore(context: Context) {
             .putString("tts_api_key", next.ttsApiKey)
             .putString("tts_model", next.ttsModel)
             .putString("tts_voice", next.ttsVoice)
+            .putString("tts_voice_name", next.ttsVoiceName)
             .putString("phrase_base_url", next.phraseBaseUrl)
             .putString("phrase_api_key", next.phraseApiKey)
             .putString("phrase_model", next.phraseModel)
@@ -353,6 +356,7 @@ class AssistantConfigStore(context: Context) {
             ttsApiKey = prefs.getString("tts_api_key", d.ttsApiKey).orEmpty(),
             ttsModel = prefs.getString("tts_model", d.ttsModel).orEmpty(),
             ttsVoice = prefs.getString("tts_voice", d.ttsVoice).orEmpty(),
+            ttsVoiceName = prefs.getString("tts_voice_name", d.ttsVoiceName).orEmpty(),
             phraseBaseUrl = prefs.getString("phrase_base_url", d.phraseBaseUrl).orEmpty(),
             phraseApiKey = prefs.getString("phrase_api_key", d.phraseApiKey).orEmpty(),
             phraseModel = prefs.getString("phrase_model", d.phraseModel).orEmpty(),

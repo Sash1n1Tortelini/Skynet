@@ -690,6 +690,7 @@
     <string name="ai_phrase_key">Server key</string>
     <string name="ai_tts_try">Try this voice</string>
     <string name="ai_tts_sample">Hello. This is how answers will sound.</string>
+    <string name="skynet_tts_sample_bg" translatable="false">Здравей. Така ще звучат отговорите.</string>
     <string name="ai_tts_trying">Saying it…</string>
     <string name="ai_glasses_voice">Glasses\' own voice</string>
     <string name="ai_glasses_voice_sub">Off, answers are spoken with the phone\'s voice.</string>

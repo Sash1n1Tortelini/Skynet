@@ -8,6 +8,20 @@ below becomes its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.0.0-beta.4] - 2026-12-11
+
+### Changed
+- The cloud voice picker lists voices by name, with what each speaks and sounds like ("Bulgarian · female ·
+  premade"). Voices that speak Bulgarian come first, and the list can be searched by name, accent or gender. The
+  voice row in the settings shows the name too, and backups keep it.
+- ElevenLabs voices come from its current voice list (v2), page by page, so voices added from the Voice Library show
+  up as well. The old list is deprecated and stops at 500 voices.
+- "Try this voice" says the sample in English and then in Bulgarian.
+
+### Fixed
+- ElevenLabs has no default voice, so "The service's default" is no longer offered for it. Picking it made every
+  answer fail over to the phone's voice with "no ElevenLabs voice id is set".
+
 ## [1.0.0-beta.3] - 2026-12-11
 
 ### Fixed

@@ -54,6 +54,42 @@ object Speech {
     /** Whether [model] takes language_code: multilingual_v2 refuses it, the others take it. */
     fun takesLanguageCode(model: String): Boolean = !model.contains("multilingual_v2")
 
+    /** At most this many pages of 100 voices are listed. */
+    const val VOICE_PAGES = 10
+
+    /** GET address for a page of the account's voices: v2, since v1's list is deprecated and stops at 500 voices. */
+    fun elevenLabsVoicesUrl(baseUrl: String, pageToken: String? = null): String {
+        val uri = URI(baseUrl.trim())
+        val page = pageToken?.takeIf { it.isNotBlank() }?.let { "&next_page_token=" + java.net.URLEncoder.encode(it, "UTF-8") }.orEmpty()
+        return "${uri.scheme}://${uri.rawAuthority}/v2/voices?page_size=100$page"
+    }
+
+    /** A voice to pick: [languages] as ISO 639-1 codes, [traits] such as its accent, gender and kind. */
+    data class Voice(val id: String, val name: String, val languages: Set<String> = emptySet(), val traits: List<String> = emptyList())
+
+    /** A language as ElevenLabs names it ("bg", "bul", "Bulgarian", or a locale such as "bg-BG"), as ISO 639-1. */
+    fun languageCode(language: String?, locale: String? = null): String? {
+        val words = listOfNotNull(language, locale).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (words.any { it == "bulgarian" || it == "bul" || it.substringBefore('-').substringBefore('_') == "bg" }) return "bg"
+        if (words.any { it == "english" || it == "eng" || it.substringBefore('-').substringBefore('_') == "en" }) return "en"
+        return words.firstOrNull()?.substringBefore('-')?.substringBefore('_')?.takeIf { it.length == 2 }
+    }
+
+    /** The picker's order: voices that speak Bulgarian first, then by name; each voice once. */
+    fun voiceOrder(voices: List<Voice>): List<Voice> = voices.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        .sortedWith(compareByDescending<Voice> { "bg" in it.languages }.thenBy { it.name.lowercase() }.thenBy { it.id })
+
+    /** The line under a voice's name: "Bulgarian · female · premade". */
+    fun voiceDetail(voice: Voice): String =
+        (listOfNotNull("Bulgarian".takeIf { "bg" in voice.languages }) + voice.traits.map { it.trim() }.filter { it.isNotEmpty() })
+            .distinctBy { it.lowercase() }.joinToString(" · ")
+
+    /** Whether [query] finds [voice] by name, id or detail. */
+    fun voiceMatches(voice: Voice, query: String): Boolean {
+        val needle = query.trim().lowercase()
+        return needle.isEmpty() || needle in voice.name.lowercase() || needle in voice.id.lowercase() || needle in voiceDetail(voice).lowercase()
+    }
+
     /** Little-endian 16-bit PCM as samples; an odd last byte is dropped. */
     fun pcm16le(bytes: ByteArray): ShortArray =
         ShortArray(bytes.size / 2) { i -> ((bytes[2 * i].toInt() and 0xff) or (bytes[2 * i + 1].toInt() shl 8)).toShort() }
