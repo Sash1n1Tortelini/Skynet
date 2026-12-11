@@ -236,4 +236,18 @@ class SpeechTest {
         assertEquals("Бетон ли е това?", Speech.withoutWake("Бетон ли е това?"))
         assertEquals("", Speech.withoutWake("Hey Meta."))
     }
+
+    @Test
+    fun aLongerThinkIsAskedForInEitherLanguage() {
+        assertTrue(Speech.thinkHarder("hey meta think harder, what's the best way to learn chess"))
+        assertTrue(Speech.thinkHarder("Take your time: is this a good deal?"))
+        assertTrue(Speech.thinkHarder("Think it through, should I take the train or the car?"))
+        assertTrue(Speech.thinkHarder("Помисли добре, кой е най-добрият път до Пловдив?"))
+        assertTrue(Speech.thinkHarder("Помисли си внимателно: кое е по-изгодно?"))
+        assertTrue(Speech.thinkHarder("Не бързай, сметни колко ще ми струва."))
+        assertFalse(Speech.thinkHarder("What do you think about this?"))
+        assertFalse(Speech.thinkHarder("I think it's hard to say"))
+        assertFalse(Speech.thinkHarder("Помисли за подарък за майка ми"))
+        assertFalse(Speech.thinkHarder("Как е времето днес?"))
+    }
 }

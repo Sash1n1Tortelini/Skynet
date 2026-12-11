@@ -74,6 +74,8 @@ private class Turn(
     val capturePhoto: (suspend () -> ByteArray?)? = null,
     val cameraAction: (suspend (CameraAction) -> Boolean)? = null,
     val apps: List<AppTool> = emptyList(),
+    // Skynet: the wearer asked for a longer think on this question.
+    val deep: Boolean = false,
 ) {
     val remembered = ArrayList<String>()
     val actions = ArrayList<ToolAction>()
@@ -164,6 +166,7 @@ class Brain(
         audio: ByteArray? = null,
         fallbackQuestion: String = "",
         byPhrase: Boolean = false,
+        deep: Boolean = false,
     ): Reply = withContext(Dispatchers.IO) {
         // With the camera off only a stop goes without the model; the model answers the rest, its camera tools withheld.
         val keyword = if (audio == null && cameraAction != null && audience == Audience.GLASSES) {
@@ -190,7 +193,7 @@ class Brain(
         } catch (_: Exception) {
             Toolbox(emptyList(), "")
         }
-        val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools())
+        val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), deep = deep)
         val baseSystem = (if (audience == Audience.PHONE) PHONE_PROMPT else SYSTEM_PROMPT) +
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             (if (audience == Audience.GLASSES) SkynetSpeech.languagePrompt(locale.language) else "") +
@@ -445,15 +448,16 @@ class Brain(
         val effortKey = "claude effort $model"
         repeat(MAX_TOOL_ROUNDS) {
             // Current models think before they answer, and the thinking counts toward max_tokens.
-            val body = JSONObject().put("model", model).put("max_tokens", tokens + THINKING_TOKENS).put("system", system).put("messages", messages)
+            val body = JSONObject().put("model", model).put("max_tokens", tokens + thinking(turn)).put("system", system).put("messages", messages)
             if (tools.length() > 0) body.put("tools", tools)
             val url = "$ANTHROPIC_API/messages"
-            val answer = if (effortKey in refused) post(url, anthropicHeaders(c.apiKey), body) else try {
-                post(url, anthropicHeaders(c.apiKey), JSONObject(body.toString()).put("output_config", JSONObject().put("effort", "low")))
+            val effort = if (turn?.deep == true) "high" else "low"
+            val answer = if (effortKey in refused) post(url, anthropicHeaders(c.apiKey), body, readMs(turn)) else try {
+                post(url, anthropicHeaders(c.apiKey), JSONObject(body.toString()).put("output_config", JSONObject().put("effort", effort)), readMs(turn))
             } catch (error: IllegalStateException) {
                 if (!EFFORT_REFUSED.containsMatchIn(error.message.orEmpty())) throw error
                 refused += effortKey
-                post(url, anthropicHeaders(c.apiKey), body)
+                post(url, anthropicHeaders(c.apiKey), body, readMs(turn))
             }
             val blocks = answer.getJSONArray("content")
             val list = blocks.objects()
@@ -507,7 +511,7 @@ class Brain(
             val body = JSONObject().put("model", model).put("messages", messages).put("max_tokens", tokens)
             tools?.let { body.put("tools", it) }
             val answer = try {
-                send(url, headers, body)
+                send(url, headers, body, turn)
             } catch (error: IllegalStateException) {
                 // A server without tools refuses the field; then the conversation goes on without memory. The person's
                 // own tools are never dropped unseen: their refusal is the answer's error.
@@ -518,7 +522,7 @@ class Brain(
                 if (turn?.cameraAction != null) messages.put(JSONObject().put("role", "system").put("content",
                     "Camera commands are unavailable for this answer. If the wearer asked for a camera action, explain " +
                         "that this model cannot use camera tools. Otherwise answer normally. Do not claim a camera action succeeded."))
-                send(url, headers, body.apply { remove("tools") })
+                send(url, headers, body.apply { remove("tools") }, turn)
             }
             val choice = answer.getJSONArray("choices").getJSONObject(0)
             val message = choice.getJSONObject("message")
@@ -580,11 +584,11 @@ class Brain(
         var said = ""
         repeat(MAX_TOOL_ROUNDS) {
             val answer = try {
-                respond(c, body(), tokens)
+                respond(c, body(), tokens, turn)
             } catch (error: IllegalStateException) {
                 if (!plan || PLAN_FLAT in refused || functions.isEmpty() || !NAMESPACE_REFUSED.containsMatchIn(error.message.orEmpty())) throw error
                 refused += PLAN_FLAT
-                respond(c, body(), tokens)
+                respond(c, body(), tokens, turn)
             }
             val items = answer.optJSONArray("output")?.objects().orEmpty()
             val text = items.filter { it.optString("type") == "message" }
@@ -615,16 +619,16 @@ class Brain(
      * its encrypted reasoning comes back for the next round; a model that does not reason refuses both, and is then
      * asked without them.
      */
-    private suspend fun respond(c: AssistantConfig, body: JSONObject, tokens: Int): JSONObject {
+    private suspend fun respond(c: AssistantConfig, body: JSONObject, tokens: Int, turn: Turn? = null): JSONObject {
         val plan = c.provider == Provider.CHATGPT
         val url = c.api.trimEnd('/') + "/responses"
         val key = (if (plan) "plan " else "$url ") + body.optString("model")
         // The plan takes no length limit; it sets its own.
-        if (!plan) body.put("max_output_tokens", tokens + THINKING_TOKENS)
-        val call: suspend (JSONObject) -> JSONObject = if (plan) chatGpt::respond else { b -> post(url, bearerHeaders(c.apiKey), b) }
+        if (!plan) body.put("max_output_tokens", tokens + thinking(turn))
+        val call: suspend (JSONObject) -> JSONObject = if (plan) chatGpt::respond else { b -> post(url, bearerHeaders(c.apiKey), b, readMs(turn)) }
         if (key in refused) return call(body)
         return try {
-            call(reasoned(JSONObject(body.toString())))
+            call(reasoned(JSONObject(body.toString()), turn?.deep == true))
         } catch (error: IllegalStateException) {
             if (!REASONING_REFUSED.containsMatchIn(error.message.orEmpty())) throw error
             refused += key
@@ -632,8 +636,8 @@ class Brain(
         }
     }
 
-    private fun reasoned(body: JSONObject) = body
-        .put("reasoning", JSONObject().put("effort", "low"))
+    private fun reasoned(body: JSONObject, deep: Boolean = false) = body
+        .put("reasoning", JSONObject().put("effort", if (deep) "high" else "low"))
         .put("include", JSONArray().put("reasoning.encrypted_content"))
 
     /** Responses API content: the text, and the glasses' audio and photo when there are any. */
@@ -681,7 +685,7 @@ class Brain(
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
                 .put("contents", contents)
-                .put("generationConfig", JSONObject().put("maxOutputTokens", tokens + THINKING_TOKENS))
+                .put("generationConfig", JSONObject().put("maxOutputTokens", tokens + thinking(turn)))
             if (tools.length() > 0) body.put("tools", tools)
             if (functions.length() > 0) {
                 body.put("toolConfig", JSONObject().apply {
@@ -689,14 +693,14 @@ class Brain(
                     put("functionCallingConfig", JSONObject().put("mode", "VALIDATED"))
                 })
             }
-            val answer = if (!levels || thinkingKey in refused) post(url, headers, body) else try {
+            val answer = if (!levels || thinkingKey in refused) post(url, headers, body, readMs(turn)) else try {
                 post(url, headers, JSONObject(body.toString()).apply {
-                    getJSONObject("generationConfig").put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
-                })
+                    getJSONObject("generationConfig").put("thinkingConfig", JSONObject().put("thinkingLevel", if (turn?.deep == true) "high" else "low"))
+                }, readMs(turn))
             } catch (error: IllegalStateException) {
                 if (!REASONING_REFUSED.containsMatchIn(error.message.orEmpty())) throw error
                 refused += thinkingKey
-                post(url, headers, body)
+                post(url, headers, body, readMs(turn))
             }
             val candidate = answer.optJSONArray("candidates")?.optJSONObject(0)
                 ?: error("the model gave no answer" + (answer.optJSONObject("promptFeedback")?.optString("blockReason")?.let { " ($it)" } ?: ""))
@@ -732,6 +736,12 @@ class Brain(
     private fun geminiAudio(wav: ByteArray) = JSONObject().put("inlineData",
         JSONObject().put("mimeType", "audio/wav").put("data", Base64.encodeToString(wav, Base64.NO_WRAP)))
 
+    /** Skynet: room for the model to think before it answers, more when the wearer asked for a longer think. */
+    private fun thinking(turn: Turn?): Int = if (turn?.deep == true) DEEP_THINKING_TOKENS else THINKING_TOKENS
+
+    /** How long one request may take to answer, longer for a longer think. */
+    private fun readMs(turn: Turn?): Int = if (turn?.deep == true) DEEP_READ_MS else READ_MS
+
     /** What a server refused (a model's reasoning setting, the plan's namespaces), left out until Visor restarts. */
     private val refused = java.util.Collections.synchronizedSet(HashSet<String>())
 
@@ -741,14 +751,14 @@ class Brain(
      * models, and servers relaying them (Azure, a proxy), want max_completion_tokens. The first answer finds out which,
      * and that is kept for the address and model.
      */
-    private suspend fun send(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
+    private suspend fun send(url: String, headers: Map<String, String>, body: JSONObject, turn: Turn? = null): JSONObject {
         val key = url + " " + body.optString("model")
         val known = store.fields(key)
         // Every OpenAI model takes max_completion_tokens.
         var f = known ?: Fields(reasoningOff = true, completionTokens = "api.openai.com" in url)
         while (true) {
             try {
-                val answer = post(url, headers, shaped(body, f))
+                val answer = post(url, headers, shaped(body, f, turn?.deep == true), readMs(turn))
                 // A model that cannot stop thinking (Gemini's Pro models) spends a spoken answer's tokens on it.
                 if (known == null && !f.reasoningOff && !f.thinks && thoughtOnly(answer)) {
                     f = f.copy(thinks = true)
@@ -774,14 +784,15 @@ class Brain(
         return choice.optString("finish_reason") == "length" && text.isBlank() && message.optJSONArray("tool_calls") == null
     }
 
-    private fun shaped(body: JSONObject, f: Fields) = JSONObject(body.toString()).apply {
-        if (f.reasoningOff) put("reasoning_effort", "none")
-        if (f.thinks) put("max_tokens", getInt("max_tokens") + THINKING_TOKENS)
+    private fun shaped(body: JSONObject, f: Fields, deep: Boolean = false) = JSONObject(body.toString()).apply {
+        // Skynet: a longer think asked for is a high effort, and room for it.
+        if (f.reasoningOff) put("reasoning_effort", if (deep) "high" else "none")
+        if (f.thinks || (deep && f.reasoningOff)) put("max_tokens", getInt("max_tokens") + if (deep) DEEP_THINKING_TOKENS else THINKING_TOKENS)
         if (f.completionTokens) put("max_completion_tokens", remove("max_tokens"))
     }
 
     /** Cancelled with its turn: a blocking read ignores cancellation, so the connection is closed under it. */
-    private suspend fun post(url: String, headers: Map<String, String>, body: JSONObject): JSONObject = suspendCancellableCoroutine { call ->
+    private suspend fun post(url: String, headers: Map<String, String>, body: JSONObject, readMs: Int = READ_MS): JSONObject = suspendCancellableCoroutine { call ->
         val http = URL(url).openConnection() as HttpURLConnection
         // disconnect can wait on the read it ends, so not on the cancelling thread.
         call.invokeOnCancellation { thread { http.disconnect() } }
@@ -789,7 +800,7 @@ class Brain(
             http.requestMethod = "POST"
             http.connectTimeout = 5_000
             // A local model reading a picture can take a while; each turn still has its own budget above.
-            http.readTimeout = 45_000
+            http.readTimeout = readMs
             http.doOutput = true
             http.setRequestProperty("content-type", "application/json")
             headers.forEach(http::setRequestProperty)
@@ -923,6 +934,9 @@ class Brain(
         const val MAX_TOOL_HELP = 1_024
         const val GLASSES_TOKENS = 400
         const val THINKING_TOKENS = 4_000
+        const val DEEP_THINKING_TOKENS = 16_000
+        const val READ_MS = 45_000
+        const val DEEP_READ_MS = 120_000
         const val PHONE_TOKENS = 900
         const val SYSTEM_PROMPT =
             "You are Skynet, the voice assistant in a pair of Meta smart glasses, run by the wearer's own app, Skynet. " +

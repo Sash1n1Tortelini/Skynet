@@ -218,6 +218,20 @@ object Speech {
         return shared * 2 >= maxOf(a.size, b.size)
     }
 
+    // Asking for a longer think, in either language, anywhere in the question.
+    private val THINK_HARDER = Regex(
+        "\\b(think (a bit )?(harder|hard|carefully|deeply|longer|it through|it over)|take your time)\\b|" +
+            "(помисли|помислете|обмисли|обмислете)( си)?( малко)?( по)? (добре|внимателно|повече|по-дълго|по-добре|сериозно|хубаво|задълбочено)|" +
+            "не бързай|отдели си време",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Whether the wearer asks for a longer think on this question: "think harder", "take your time", "помисли добре",
+     * "не бързай". The words stay in the question; the model reads them too.
+     */
+    fun thinkHarder(question: String): Boolean = THINK_HARDER.containsMatchIn(question.lowercase())
+
     /**
      * How loud audio is, for the event log: its peak, the share of samples at full scale, and its average loudness.
      * Speech close to a microphone sits around -30 to -15 dBFS and is almost never at full scale.

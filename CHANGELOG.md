@@ -9,6 +9,17 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-11
+
+Ask Skynet to think longer on a harder question.
+
+### Added
+- Say "think harder", "think carefully", "take your time", "помисли добре", "помисли внимателно" or "не бързай" in a
+  question, and Skynet gives that one question a long think: high effort with Claude, ChatGPT, OpenAI and Gemini
+  alike, room for it, and up to 90 s instead of the glasses' 16. The glasses are kept waiting meanwhile, and if they
+  give up anyway, the answer plays over Bluetooth on the glasses instead of being lost. Every other question keeps the
+  quick, short think.
+
 ## [1.3.1] - 2026-12-11
 
 Answers come sooner.

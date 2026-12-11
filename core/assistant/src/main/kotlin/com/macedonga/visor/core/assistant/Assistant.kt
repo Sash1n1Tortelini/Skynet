@@ -1663,17 +1663,21 @@ class Assistant(
         val byPhrase = store.config.value.phraseConfig != null &&
             (l.byPhrase.containsKey(interaction) || customStart?.containsMatchIn(transcript.trim()) == true)
         if (byPhrase && !l.byPhrase.containsKey(interaction)) say("The question starts with \"$customWakePhrase\": it goes to ${store.config.value.phraseBaseUrl}")
+        // Skynet: "think harder" asked for: the model gets its time, and an answer the glasses gave up on meanwhile
+        // plays over Bluetooth. Not for a 3p turn, which is Meta's own flow.
+        val deep = interaction !in l.partnerTurns && SkynetSpeech.thinkHarder(transcript.ifBlank { fallbackTranscript })
+        if (deep) say("Skynet: thinking longer on this one, up to ${DEEP_BUDGET_MS / 1000} s")
         val waiting = scope.launch { holdOn(l, interaction) }
         val reply = try {
             // The glasses give up after their processing timeout; speech and streaming need the last seconds of it.
-            val budget = (processingTimeoutS() ?: FACTORY_PROCESSING_S) * 1000 - DELIVERY_MS
+            val budget = if (deep) DEEP_BUDGET_MS else (processingTimeoutS() ?: FACTORY_PROCESSING_S) * 1000 - DELIVERY_MS
             // Skynet: from when the question was asked, so time spent hearing it is not given twice.
             val asked = l.askedAt.remove(interaction) ?: started
             val left = (budget - (System.currentTimeMillis() - asked)).coerceAtLeast(MIN_MODEL_MS)
             withTimeout(left) {
                 brain.answer(withoutCustomWake(transcript), speech, pastOf(turn), image, note, glasses = glasses,
                     canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn,
-                    audio = audio, fallbackQuestion = fallbackTranscript, byPhrase = byPhrase)
+                    audio = audio, fallbackQuestion = fallbackTranscript, byPhrase = byPhrase, deep = deep)
             }
         } catch (error: Exception) {
             problem = error.why()
@@ -1690,11 +1694,16 @@ class Assistant(
         if (problem.isNotEmpty()) say("The model did not answer: $problem")
         if (interaction in l.closed || (interaction in l.partnerTurns && (link !== l || !l.partnerCanAnswer(interaction)))) {
             waiting.cancel()
-            say("The glasses closed this turn before the answer was ready (${modelMs / 1000} s); not sending it")
+            val aloud = deep && text.isNotBlank() && problem.isEmpty()
+            say(
+                if (aloud) "The glasses closed this turn before the longer think was done (${modelMs / 1000} s); the answer plays over Bluetooth"
+                else "The glasses closed this turn before the answer was ready (${modelMs / 1000} s); not sending it",
+            )
             // A turn whose every action worked and that has nothing to say lost nothing to the close.
             val done = text.isEmpty() && problem.isEmpty() && reply.actions.isNotEmpty() && reply.actions.all { it.ok }
-            update(turn) { it.copy(question = shownQuestion.ifEmpty { it.question }, answer = diaryText, problem = if (done) "" else ANSWER_TOO_LATE, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions) }
+            update(turn) { it.copy(question = shownQuestion.ifEmpty { it.question }, answer = diaryText, problem = if (done || aloud) "" else ANSWER_TOO_LATE, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions) }
             setPhase(l, AssistantPhase.LISTENING)
+            if (aloud && !speakOverMedia(text, speech)) update(turn) { it.copy(problem = ANSWER_TOO_LATE) }
             return
         }
         update(turn) { it.copy(question = shownQuestion.ifEmpty { it.question }, answer = diaryText, problem = problem, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions) }
@@ -2423,10 +2432,13 @@ class Assistant(
         record(TurnRecord(interaction, started, question))
         say("Skynet: answering \"$question\" on the phone's media audio, as the glasses closed it")
         var problem = ""
+        val deep = SkynetSpeech.thinkHarder(question)
+        val budget = if (deep) DEEP_BUDGET_MS else ALOUD_BUDGET_MS
+        if (deep) say("Skynet: thinking longer on this one, up to ${budget / 1000} s")
         val reply = try {
-            withTimeout(ALOUD_BUDGET_MS) { brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE) }
+            withTimeout(budget) { brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE, deep = deep) }
         } catch (error: Exception) {
-            problem = if (error is TimeoutCancellationException) "no answer in ${ALOUD_BUDGET_MS / 1000} s" else error.why()
+            problem = if (error is TimeoutCancellationException) "no answer in ${budget / 1000} s" else error.why()
             say("The model did not answer: $problem")
             Reply(fallback(locale))
         }
@@ -2437,7 +2449,19 @@ class Assistant(
         }
         val text = reply.text.trim()
         if (text.isEmpty()) return
-        val headset = mediaHeadset(context) ?: return say("Skynet: no Bluetooth headset has the phone's media audio; the answer is in the app only")
+        speakOverMedia(text, locale)
+    }
+
+    /**
+     * Skynet: [text] said on the phone's media audio while a Bluetooth headset has it, as the glasses do once they are
+     * the phone's Bluetooth audio: in the cloud voice, the phone's when that fails. Never out of the phone's own speaker.
+     * Whether it played.
+     */
+    private suspend fun speakOverMedia(text: String, locale: Locale): Boolean {
+        val headset = mediaHeadset(context) ?: run {
+            say("Skynet: no Bluetooth headset has the phone's media audio; the answer is in the app only")
+            return false
+        }
         val c = store.config.value
         val pcm = try {
             if (c.tts != TtsPath.CLOUD) throw SpeechError("the phone's voice is chosen")
@@ -2452,17 +2476,20 @@ class Assistant(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failed: Exception) {
-                return say("Skynet: the answer could not be spoken (${failed.message}); it is in the app")
+                say("Skynet: the answer could not be spoken (${failed.message}); it is in the app")
+                return false
             }
         }
-        say("Skynet: speaking the answer on $headset, ${modelMs / 1000} s after the question")
-        try {
+        say("Skynet: speaking the answer on $headset")
+        return try {
             playOverMedia(context, pcm)
             say("Answered aloud: \"$text\"")
+            true
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
             say("Skynet: the answer did not play (${error.message}); it is in the app")
+            false
         }
     }
 
@@ -2603,6 +2630,8 @@ class Assistant(
         const val CLOUD_SPEECH_WAIT_MS = 20_000L
         // Skynet: a question the glasses closed has no timeout of theirs, but the wearer is waiting all the same.
         const val ALOUD_BUDGET_MS = 25_000L
+        // Skynet: "think harder": as long as the model may take before the wearer would rather ask again.
+        const val DEEP_BUDGET_MS = 90_000L
         const val ALOUD_NOTE = "The glasses could not take this question, so your answer plays on their speakers as Bluetooth " +
             "audio, with no photo. If it needs what the wearer sees, say in a few words that you cannot see it this time."
         const val PHOTO_MAX_BYTES = 20_000_000L
