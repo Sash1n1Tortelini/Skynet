@@ -423,7 +423,16 @@ class Assistant(
             ended.await()
             delay(QUESTION_GRACE_MS)
             val interaction = l.partnerInteraction(micInteraction)
-            if (link !== l || interaction in l.closed || interaction in l.partnerTurns || interaction in l.claimed) return@launch
+            if (link !== l || interaction in l.partnerTurns || interaction in l.claimed) return@launch
+            // The glasses closed it without a question, as they can a Bulgarian one: heard anyway, so the log says what
+            // they dropped. A closed turn takes no answer.
+            if (interaction in l.closed) {
+                val dropped = turnEars.wav(minMs = UNCLAIMED_AUDIO_MS) ?: return@launch
+                if (!l.claimed.add(interaction)) return@launch
+                say("Skynet: the glasses closed this turn without a question; hearing its ${SkynetSpeech.wavMs(dropped.size) / 1000} s of audio for the log")
+                val heard = hear(turnEars, dropped) ?: return@launch
+                return@launch say("Skynet: the glasses dropped \"${heard.first}\" (${heard.second.language}); a closed turn takes no answer")
+            }
             val audio = turnEars.wav(minMs = UNCLAIMED_AUDIO_MS) ?: return@launch
             if (!l.claimed.add(interaction)) return@launch
             l.fresh.add(interaction)

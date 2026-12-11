@@ -14,6 +14,8 @@ import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.macedonga.visor.core.skynet.MicFrames
+import com.macedonga.visor.core.skynet.OpusStreams
 import com.macedonga.visor.core.skynet.OggOpus as SkynetOgg
 import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.io.FileOutputStream
@@ -189,8 +191,11 @@ class GlassesEars(
         return SkynetOgg.mux(span)
     }
 
-    /** Skynet: what the microphone stream is made of so far, for the event log. */
-    fun summary(): String? = decoder?.summary()
+    /** Skynet: what the microphone stream is made of so far, for the event log, also once it has ended. */
+    fun summary(): String? = decoder?.summary() ?: lastSummary
+
+    @Volatile
+    private var lastSummary: String? = null
 
     /** Skynet: the stream's chunks as they came, each after its length as 4 bytes, to check offline. */
     fun rawStream(): ByteArray? = synchronized(chunks) {
@@ -305,6 +310,7 @@ class GlassesEars(
             r.destroy()
         }
         recognizer = null
+        lastSummary = decoder?.summary()
         decoder?.close()
         decoder = null
         onDone()
@@ -467,6 +473,14 @@ internal class MicOpusDecoder(
     private val tocs = LinkedHashMap<Int, Int>()
     private var firstChunk: ByteArray? = null
 
+    // Skynet: a length-first stream is read as one, across the chunks the link cuts it into (Gen 1: 1,024 bytes).
+    private val frames = MicFrames()
+    private var lengthFirstStream: Boolean? = null
+
+    // Skynet: whether each packet holds two Opus streams, once the first few have said; those wait here meanwhile.
+    private var twoStreams: Boolean? = null
+    private val probing = ArrayList<Pair<ByteArray, Long>>()
+
     @Synchronized
     fun summary(): String {
         val kinds = listOfNotNull(
@@ -477,8 +491,10 @@ internal class MicOpusDecoder(
         ).joinToString(", ")
         val codecs = tocs.entries.joinToString(", ") { (toc, n) -> "${SkynetOgg.describe(toc)} x$n" }
         val sizes = if (packetCount > 0) " of $smallest-$largest bytes" else ""
+        val lost = if (frames.resyncs > 0) ", found the next record ${frames.resyncs} times, skipping ${frames.skipped} bytes" else ""
+        val streams = if (twoStreams == true) ", two Opus streams a packet (the first heard)" else ""
         val first = firstChunk?.let { "; first chunk ${it.size} bytes: ${it.toHexString(0, minOf(40, it.size))}" }.orEmpty()
-        return "$chunkCount chunks ($kinds), $packetCount packets$sizes, $codecs$first"
+        return "$chunkCount chunks ($kinds), $packetCount packets$sizes, $codecs$streams$lost$first"
     }
     @Volatile
     private var closed = false
@@ -492,6 +508,15 @@ internal class MicOpusDecoder(
         if (closed) return
         chunkCount++
         if (firstChunk == null) firstChunk = chunk
+        if (lengthFirstStream == null && chunk.size >= 8) lengthFirstStream = frames.startsWithRecord(chunk)
+        if (lengthFirstStream == true) {
+            lengthFirst++
+            for (packet in frames.feed(chunk)) {
+                decodePacket(packet, clockMs, onSamples)
+                clockMs += opusDurationUs(packet) / 1000
+            }
+            return
+        }
         val b = ByteBuffer.wrap(chunk)
         // A little-endian length read big-endian is far larger than the chunk, so this tells the two apart.
         if (b.remaining() >= 5 && b.getInt(0) in 1..b.remaining() - 4) {
@@ -554,7 +579,29 @@ internal class MicOpusDecoder(
         return true
     }
 
+    /**
+     * Skynet: a stream whose first packets all hold two Opus streams (Gen 1) is read as two from then on, its first
+     * decoded; those first packets wait for the answer, a few tens of milliseconds.
+     */
     private fun decodePacket(packet: ByteArray, ms: Long, onSamples: (samples: ShortArray, clockMs: Long) -> Unit) {
+        if (twoStreams == null) {
+            probing += packet to ms
+            val allTwo = probing.all { OpusStreams.firstOfTwo(it.first) != null }
+            if (allTwo && probing.size < OpusStreams.PROBE) return
+            settleStreams(allTwo, onSamples)
+            return
+        }
+        decodeOne(if (twoStreams == true) OpusStreams.firstOfTwo(packet) ?: packet else packet, ms, onSamples)
+    }
+
+    private fun settleStreams(two: Boolean, onSamples: (samples: ShortArray, clockMs: Long) -> Unit) {
+        twoStreams = two
+        val held = probing.toList()
+        probing.clear()
+        for ((p, t) in held) decodeOne(if (two) OpusStreams.firstOfTwo(p) ?: p else p, t, onSamples)
+    }
+
+    private fun decodeOne(packet: ByteArray, ms: Long, onSamples: (samples: ShortArray, clockMs: Long) -> Unit) {
         packetCount++
         smallest = minOf(smallest, packet.size)
         largest = maxOf(largest, packet.size)
@@ -579,6 +626,8 @@ internal class MicOpusDecoder(
     @Synchronized
     fun drain(onSamples: (samples: ShortArray, clockMs: Long) -> Unit) {
         if (closed) return
+        // A stream too short to settle how many streams a packet holds: what came decides.
+        if (twoStreams == null && probing.isNotEmpty()) settleStreams(probing.all { OpusStreams.firstOfTwo(it.first) != null }, onSamples)
         var t = clockMs
         runCatching {
             val i = codec.dequeueInputBuffer(2_000)

@@ -9,6 +9,26 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-11
+
+Skynet hears the glasses' microphone as it really sounds.
+
+### Fixed
+- Skynet still heard every question as noise. A question saved from the glasses showed two reasons, both now fixed:
+  - Ray-Ban Meta Gen 1 sends its microphone in pieces that cut its audio packets wherever a piece ends, and each
+    piece was read on its own: a packet cut in two was lost, and the piece after it was read from the middle of a
+    packet. The stream is now read as one, each piece after what the one before left over, so every packet comes
+    out whole. After bytes that are no packet it finds the next one.
+  - Each Gen 1 packet holds two Opus streams, one after the other, as Opus multistream does. Decoded as one packet
+    they made loud noise; each alone is clean speech. Skynet now hears the first. Checked on the saved question:
+    2.1 s of speech at a normal level instead of noise at full scale.
+- The event log's line on what the microphone stream is made of now also comes once the stream has ended, and says
+  when a packet holds two streams.
+
+### Added
+- When the glasses close a turn without a question, as they can with a Bulgarian one, Skynet still hears its audio
+  and the event log says what the glasses dropped. Such a turn is not answered yet.
+
 ## [1.2.1] - 2026-12-11
 
 Skynet hears questions from the glasses' own audio.
