@@ -178,6 +178,46 @@ object Speech {
     /** A question's loudest sample, 0 to 32768: near 0 is silence, which speech-to-text hears as nothing. */
     fun peak(pcm: ShortArray): Int = pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
 
+    // Words that only wake the glasses, in either language and as speech-to-text spells them, misheard ones included.
+    private val WAKE_WORDS = setOf(
+        "hey", "hi", "ok", "okay", "meta", "mata", "metta", "matta", "meda", "beta",
+        "хей", "хэй", "хай", "эй", "мета", "мэта", "метта", "мэтта", "вета", "бета", "бэта", "меда",
+    )
+
+    // A wake phrase at the start of what speech-to-text heard, with the punctuation after it.
+    private val WAKE_START = Regex(
+        "^((hey|hi|ok|okay)[ ,]+)?(meta|mata|metta|matta|meda|beta)[ ,.!?]+|^(хей|хэй|хай|эй)([ ,]+(мета|мэта|метта|мэтта|вета|бета|бэта|меда))?[ ,.!?]+|" +
+            "^(мета|мэта|метта|мэтта|вета|бета|бэта)[ ,.!?]+",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** [text] without the wake phrases it starts with, however many times it was said: "Хей, Мета! Хей, Мета! Как е..." */
+    fun withoutWake(text: String): String {
+        var rest = text.trim()
+        while (true) {
+            val next = rest.replaceFirst(WAKE_START, "").trim()
+            if (next == rest) return rest
+            rest = next
+        }
+    }
+
+    private fun words(text: String): List<String> =
+        text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() && it !in WAKE_WORDS }
+
+    /**
+     * Whether the glasses' own transcript and what speech-to-text heard are the same question: most of their words
+     * shared, wake words left out. True when either has no words to compare. "hey meta what is the weather like today"
+     * and "What is the weather like today?" are; "text" and "Thanks." are not.
+     */
+    fun sameQuestion(glasses: String, heard: String): Boolean {
+        val a = words(glasses)
+        val b = words(heard)
+        if (a.isEmpty() || b.isEmpty()) return true
+        val left = b.toMutableList()
+        val shared = a.count { left.remove(it) }
+        return shared * 2 >= maxOf(a.size, b.size)
+    }
+
     /**
      * How loud audio is, for the event log: its peak, the share of samples at full scale, and its average loudness.
      * Speech close to a microphone sits around -30 to -15 dBFS and is almost never at full scale.

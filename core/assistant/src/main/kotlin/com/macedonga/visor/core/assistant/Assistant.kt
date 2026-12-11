@@ -424,14 +424,19 @@ class Assistant(
             delay(QUESTION_GRACE_MS)
             val interaction = l.partnerInteraction(micInteraction)
             if (link !== l || interaction in l.partnerTurns || interaction in l.claimed) return@launch
-            // The glasses closed it without a question, as they can a Bulgarian one: heard anyway, so the log says what
-            // they dropped. A closed turn takes no answer.
+            // The glasses closed it without a question, as they do most Bulgarian ones: heard anyway, and a Bulgarian
+            // question is answered on the phone's media audio, which the glasses play while they are its headset. An
+            // English one the glasses closed is theirs: a photo, the volume or nothing at all.
             if (interaction in l.closed) {
                 val dropped = turnEars.wav(minMs = UNCLAIMED_AUDIO_MS) ?: return@launch
                 if (!l.claimed.add(interaction)) return@launch
-                say("Skynet: the glasses closed this turn without a question; hearing its ${SkynetSpeech.wavMs(dropped.size) / 1000} s of audio for the log")
+                say("Skynet: the glasses closed this turn without a question; hearing its ${SkynetSpeech.wavMs(dropped.size) / 1000} s of audio")
                 val heard = hear(turnEars, dropped) ?: return@launch
-                return@launch say("Skynet: the glasses dropped \"${heard.first}\" (${heard.second.language}); a closed turn takes no answer")
+                if (heard.second.language == "en") {
+                    return@launch say("Skynet: the glasses closed \"${heard.first}\" themselves; an English turn is theirs")
+                }
+                l.fresh.add(interaction)
+                return@launch answerAloud(interaction, heard.first, heard.second)
             }
             val audio = turnEars.wav(minMs = UNCLAIMED_AUDIO_MS) ?: return@launch
             if (!l.claimed.add(interaction)) return@launch
@@ -537,7 +542,8 @@ class Assistant(
     }
 
     /** [text] without a wake phrase at its start, such as "Hey Meta," or "Хей, мета". */
-    private fun withoutWakeWord(text: String): String = withoutCustomWake(text.trim().replace(WAKE_WORD_START, "").trim())
+    private fun withoutWakeWord(text: String): String =
+        withoutCustomWake(SkynetSpeech.withoutWake(text.trim().replace(WAKE_WORD_START, "").trim()))
 
     /** svc15 state for one Bluetooth session. */
     private inner class Link(val mux: DataXConnection) {
@@ -1276,7 +1282,10 @@ class Assistant(
                 if (!followUp && ended != null) withTimeoutOrNull(AUDIO_TAIL_MS) { ended.await() }
                 if (link !== l || interaction in l.closed) return@launch
                 val heard = hear(turnEars, turnEars?.wav())
-                if (heard != null && heard.second.language != "en") {
+                // An English question the glasses misheard, "Thanks." taken for "text", goes by Skynet's words too.
+                val misheard = heard != null && heard.second.language == "en" && !SkynetSpeech.sameQuestion(transcript, heard.first)
+                if (misheard) say("Skynet: the glasses heard \"$transcript\", speech-to-text \"${heard?.first}\"; going by speech-to-text")
+                if (heard != null && (heard.second.language != "en" || misheard)) {
                     l.heardIn[interaction] = heard.second
                     dispatch(l, interaction, heard.first, "", null, visual, body, glasses)
                 } else {
@@ -2400,6 +2409,58 @@ class Assistant(
         }
     }
 
+    /**
+     * Skynet: [question], which the glasses closed without asking, answered anyway: by the model, in the cloud voice
+     * (the phone's when that fails), on the phone's media audio while a Bluetooth headset has it, as the glasses do once
+     * they are the phone's Bluetooth audio. Never out of the phone's own speaker: the answer is then in the app only.
+     */
+    private suspend fun answerAloud(interaction: String, question: String, locale: Locale) {
+        val started = System.currentTimeMillis()
+        record(TurnRecord(interaction, started, question))
+        say("Skynet: answering \"$question\" on the phone's media audio, as the glasses closed it")
+        var problem = ""
+        val reply = try {
+            withTimeout(ALOUD_BUDGET_MS) { brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE) }
+        } catch (error: Exception) {
+            problem = if (error is TimeoutCancellationException) "no answer in ${ALOUD_BUDGET_MS / 1000} s" else error.why()
+            say("The model did not answer: $problem")
+            Reply(fallback(locale))
+        }
+        val modelMs = System.currentTimeMillis() - started
+        update(interaction) {
+            it.copy(answer = reply.text.ifEmpty { reply.actions.asAnswer() }, problem = problem, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions)
+        }
+        val text = reply.text.trim()
+        if (text.isEmpty()) return
+        val headset = mediaHeadset(context) ?: return say("Skynet: no Bluetooth headset has the phone's media audio; the answer is in the app only")
+        val c = store.config.value
+        val pcm = try {
+            if (c.tts != TtsPath.CLOUD) throw SpeechError("the phone's voice is chosen")
+            withTimeoutOrNull(CLOUD_SPEECH_WAIT_MS) { cloudSpeech(c, text, locale.language.ifEmpty { null }) }
+                ?: throw SpeechError("no answer in ${CLOUD_SPEECH_WAIT_MS / 1000} s")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            if (c.tts == TtsPath.CLOUD) say("Speech: the service failed (${error.message}); the phone speaks instead")
+            try {
+                voice.pcm(text, locale)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failed: Exception) {
+                return say("Skynet: the answer could not be spoken (${failed.message}); it is in the app")
+            }
+        }
+        say("Skynet: speaking the answer on $headset, ${modelMs / 1000} s after the question")
+        try {
+            playOverMedia(context, pcm)
+            say("Answered aloud: \"$text\"")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            say("Skynet: the answer did not play (${error.message}); it is in the app")
+        }
+    }
+
     /** [date]'s lines, written again if the day has exchanges they do not cover yet and its last conversation has closed. */
     fun writeLines(date: LocalDate) {
         val turns = diary.turns.value.filter { it.date == date && it.answer.isNotBlank() && (it.problem.isEmpty() || it.problem == ANSWER_TOO_LATE) }
@@ -2534,6 +2595,10 @@ class Assistant(
         const val PHOTO_WAIT_MS = 8_000L
         // Then the phone's engine speaks instead.
         const val CLOUD_SPEECH_WAIT_MS = 20_000L
+        // Skynet: a question the glasses closed has no timeout of theirs, but the wearer is waiting all the same.
+        const val ALOUD_BUDGET_MS = 25_000L
+        const val ALOUD_NOTE = "The glasses could not take this question, so your answer plays on their speakers as Bluetooth " +
+            "audio, with no photo. If it needs what the wearer sees, say in a few words that you cannot see it this time."
         const val PHOTO_MAX_BYTES = 20_000_000L
         const val MCP_WAIT_MS = 8_000L
         // A turn waits this long at most for the glasses to describe tools it has not seen.

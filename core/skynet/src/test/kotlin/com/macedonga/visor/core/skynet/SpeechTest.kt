@@ -214,4 +214,26 @@ class SpeechTest {
         assertEquals(32_768, Speech.peak(shortArrayOf(5, Short.MIN_VALUE, 7)))
         assertEquals(0, Speech.peak(ShortArray(0)))
     }
+
+    @Test
+    fun theGlassesAndSkynetAgreeOnlyWhenTheyHeardTheSameWords() {
+        assertTrue(Speech.sameQuestion("hey meta what is the weather like today", "What is the weather like today?"))
+        assertTrue(Speech.sameQuestion("what's the time", "What's the time?"))
+        assertTrue(Speech.sameQuestion("play some music", "Play some music, please."))
+        assertFalse(Speech.sameQuestion("text", "Thanks."))
+        assertFalse(Speech.sameQuestion("sofia", "Какво е времето в София днес?"))
+        // Nothing to compare: the glasses' words stand.
+        assertTrue(Speech.sameQuestion("", "Thanks."))
+        assertTrue(Speech.sameQuestion("hey meta", "Thanks."))
+    }
+
+    @Test
+    fun everyWakePhraseAtTheStartIsLeftOut() {
+        assertEquals("Как е времето днес?", Speech.withoutWake("Хей, Мета! Хей, Мета! Как е времето днес?"))
+        assertEquals("Как е времето днес?", Speech.withoutWake("Хей, бета. Как е времето днес?"))
+        assertEquals("What is the weather like today?", Speech.withoutWake("Hey, Meta. What is the weather like today?"))
+        assertEquals("Metallica songs", Speech.withoutWake("Metallica songs"))
+        assertEquals("Бетон ли е това?", Speech.withoutWake("Бетон ли е това?"))
+        assertEquals("", Speech.withoutWake("Hey Meta."))
+    }
 }

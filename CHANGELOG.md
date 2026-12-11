@@ -9,6 +9,23 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+Skynet answers the Bulgarian questions the glasses drop.
+
+### Added
+- Ray-Ban Meta Gen 1 closes most Bulgarian questions itself, without passing them on, as its own speech recognition
+  hears only English. Skynet now hears such a question anyway and answers it on the phone's media audio, which the
+  glasses play while they are the phone's Bluetooth headset, with music paused for it. The answer comes a few seconds
+  after the glasses close the turn, in the chosen voice, and goes into the diary like any other. It never plays on
+  the phone's own speaker: without a Bluetooth headset the answer is in the app only. Such a question has no photo,
+  and an English turn the glasses closed is still theirs, such as a photo or the volume.
+
+### Fixed
+- An English question the glasses misheard is answered by what Skynet heard. "Thanks." was taken by the glasses for
+  "text" and answered with "Who should I text?"; when the two disagree on most words, Skynet's own words win.
+- "Hey Meta" said twice, or heard as "Хей, бета", is no longer left at the start of the question.
+
 ## [1.2.2] - 2026-12-11
 
 Skynet hears the glasses' microphone as it really sounds.

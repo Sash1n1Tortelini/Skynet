@@ -2,10 +2,14 @@ package com.macedonga.visor.core.assistant
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -48,6 +52,13 @@ class Voice(private val context: Context) {
             val pcm = parseWav(wav.readBytes())
             encodeOpus(resample(pcm.samples, pcm.rate, 48_000))
         }
+    }
+
+    /** [text] in the phone's own voice, as samples to play on the phone rather than stream to the glasses. */
+    suspend fun pcm(text: String, locale: Locale): SpeechPcm = lock.withLock {
+        val wav = File(context.cacheDir, "assistant-tts.wav")
+        synthesize(text, locale, wav)
+        withContext(Dispatchers.Default) { parseWav(wav.readBytes()) }
     }
 
     /** Audio synthesised elsewhere, such as by a cloud voice, as the same packets. */
@@ -258,6 +269,38 @@ suspend fun playAloud(pcm: SpeechPcm) {
     } finally {
         runCatching { track.stop() }
         track.release()
+    }
+}
+
+private val SPEECH_ON_MEDIA: AudioAttributes =
+    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+private val HEADSETS = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER)
+
+/**
+ * Skynet: the Bluetooth headset the phone's media plays on now, by name, such as the glasses while they are its
+ * Bluetooth audio; null when media would come out of the phone itself.
+ */
+fun mediaHeadset(context: Context): String? {
+    val audio = context.getSystemService(AudioManager::class.java) ?: return null
+    val devices = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        audio.getAudioDevicesForAttributes(SPEECH_ON_MEDIA)
+    } else {
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+    }
+    val headset = devices.firstOrNull { it.type in HEADSETS } ?: return null
+    return headset.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Bluetooth audio"
+}
+
+/** [pcm] on the phone's media audio, with music and the like paused for it until it has played. */
+suspend fun playOverMedia(context: Context, pcm: SpeechPcm) {
+    val audio = context.getSystemService(AudioManager::class.java)
+    val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(SPEECH_ON_MEDIA).build()
+    audio?.requestAudioFocus(focus)
+    try {
+        playAloud(pcm)
+    } finally {
+        audio?.abandonAudioFocusRequest(focus)
     }
 }
 
