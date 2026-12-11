@@ -32,6 +32,8 @@ import com.macedonga.visor.core.assistant.AssistantConfigStore
 import com.macedonga.visor.core.assistant.Brain
 import com.macedonga.visor.core.assistant.ChatGptPlan
 import com.macedonga.visor.core.assistant.Dictaphone
+import com.macedonga.visor.core.assistant.GoogleMaps
+import com.macedonga.visor.core.assistant.Walker
 import com.macedonga.visor.core.assistant.Diary
 import com.macedonga.visor.core.assistant.GlassesPhotos
 import com.macedonga.visor.core.assistant.Hearing
@@ -84,6 +86,7 @@ import com.macedonga.visor.notify.GlassesNotification
 import com.macedonga.visor.notify.NotifyIcons
 import com.macedonga.visor.phone.PhoneActions
 import com.macedonga.visor.phone.PhoneLine
+import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.outside.KitTools
 import com.macedonga.visor.outside.KitVoices
 import dagger.Module
@@ -283,9 +286,10 @@ object ConnectionModule {
         chatGpt: ChatGptPlan,
         line: PhoneLine,
         dictaphone: Dictaphone,
+        walker: Walker,
     ): Assistant = Assistant(
         context, connection, Voice(context),
-        Brain(config, diary, hub, phone, kitTools, chatGpt, line, dictaphone).also { brain ->
+        Brain(config, diary, hub, phone, kitTools, chatGpt, line, dictaphone, walker).also { brain ->
             dictaphone.writer = { transcript, language -> brain.meetingNotes(transcript, language) }
         },
         config, airship, diary,
@@ -302,7 +306,14 @@ object ConnectionModule {
         cameraAction = camera::act,
         apps = kitVoices,
         shutterPhoto = camera::look,
+        walker = walker,
     )
+
+    /** Skynet: Google Maps with the wearer's key, and walking guidance on the phone's position while a walk runs. */
+    @Provides
+    @Singleton
+    fun walker(config: AssistantConfigStore, line: PhoneLine, log: EventLog): Walker =
+        Walker(GoogleMaps { config.config.value.mapsKey }, line) { log.add(it) }
 
     @Provides
     @Singleton

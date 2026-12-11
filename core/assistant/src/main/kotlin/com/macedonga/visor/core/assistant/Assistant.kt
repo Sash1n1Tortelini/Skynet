@@ -110,6 +110,8 @@ class Assistant(
      * The JPEG to look at, or null.
      */
     private val shutterPhoto: (suspend () -> ByteArray?)? = null,
+    /** Skynet: walking guidance, which speaks its cues on the glasses and looks through them at turns. */
+    walker: Walker? = null,
 ) : Responder {
 
     // A send on a channel the glasses closed, or after the link went, throws: it is logged, not a crash.
@@ -701,6 +703,15 @@ class Assistant(
     private var typed: Typed? = null
 
     init {
+        // Skynet: a walk's cues go to the glasses as the phone's Bluetooth audio, and its checks look through them.
+        walker?.let { w ->
+            w.speak = { text, locale -> speakOverMedia(text, locale) }
+            w.look = look@{
+                if (!store.config.value.vision) return@look null
+                shutterPhoto?.invoke()?.let { toModelJpeg(it) }
+            }
+            w.judge = { system, question, picture -> brain.glance(system, question, picture) }
+        }
         // The assistant's photo comes over airship, in a namespace the media import refuses.
         airship.extras += object : ExtraFiles {
             override fun wants(offer: Offer): Boolean {
@@ -1707,7 +1718,7 @@ class Assistant(
             val slowLook = {
                 if (!slow.getAndSet(true)) {
                     deadline.updateAndGet { maxOf(it, asked + SkynetLooks.SLOW_BUDGET_MS) }
-                    say("Skynet: looking again; the answer gets up to ${SkynetLooks.SLOW_BUDGET_MS / 1000} s from the question")
+                    say("Skynet: a longer look; the answer gets up to ${SkynetLooks.SLOW_BUDGET_MS / 1000} s from the question")
                 }
             }
             onSlow = slowLook

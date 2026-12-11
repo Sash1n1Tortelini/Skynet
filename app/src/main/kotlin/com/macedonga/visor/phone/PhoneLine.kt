@@ -2,7 +2,12 @@ package com.macedonga.visor.phone
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
 import android.content.ContentUris
 import android.content.Context
 import android.media.AudioManager
@@ -28,6 +33,9 @@ import com.macedonga.visor.connection.PhonePosition
 import com.macedonga.visor.core.assistant.Handset
 import com.macedonga.visor.R
 import com.macedonga.visor.core.assistant.HandsetDone
+import com.macedonga.visor.core.assistant.Position
+import com.macedonga.visor.core.assistant.Whereabouts
+import com.macedonga.visor.core.skynet.Geo
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.ui.allows
 import com.macedonga.visor.ui.temperatureWords
@@ -59,7 +67,46 @@ class PhoneLine @Inject constructor(
     private val log: EventLog,
     private val confirm: DisplayConfirm,
     private val cards: DisplayCards,
-) : Handset {
+) : Handset, Whereabouts {
+
+    // Skynet: the phone's position for maps and walks.
+    override suspend fun position(): Result<Position> = here().map(::toPosition)
+
+    override fun follow() = position.use()
+
+    override fun unfollow() = position.release()
+
+    override fun latest(): Position? = position.fix()?.let(::toPosition)
+
+    override fun showRoute(name: String, to: Geo.Point): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return false
+        manager.createNotificationChannel(NotificationChannel(MAPS_CHANNEL, context.getString(R.string.maps_route_channel), NotificationManager.IMPORTANCE_HIGH))
+        if (manager.getNotificationChannel(MAPS_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val url = "https://www.google.com/maps/dir/?api=1&destination=%.6f,%.6f&travelmode=walking".format(Locale.ROOT, to.lat, to.lng)
+        val open = PendingIntent.getActivity(
+            context, MAPS_NOTIFICATION, Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = Notification.Builder(context, MAPS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_visor)
+            .setContentTitle(context.getString(R.string.maps_route_title, name))
+            .setContentText(context.getString(R.string.maps_route_text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(MAPS_NOTIFICATION, notification)
+        log.add("Maps: the route to $name is in a notification")
+        return true
+    }
+
+    /** [fix] for maps: its way only while the phone moves, which is the way the wearer walks. */
+    private fun toPosition(fix: Location): Position = Position(
+        Geo.Point(fix.latitude, fix.longitude),
+        if (fix.hasAccuracy()) fix.accuracy.toDouble() else 30.0,
+        fix.bearing.toDouble().takeIf { fix.hasBearing() && fix.hasSpeed() && fix.speed >= MOVING_MPS },
+        fix.time,
+    )
 
     override suspend fun call(who: String, kind: String, whatsApp: Boolean): HandsetDone = withContext(Dispatchers.IO) {
         if (!whatsApp && !context.allows(Manifest.permission.CALL_PHONE)) {
@@ -308,6 +355,9 @@ class PhoneLine @Inject constructor(
 
     private companion object {
         const val FIX_MS = 8_000L
+        const val MAPS_CHANNEL = "skynet_maps"
+        const val MAPS_NOTIFICATION = 4_242
+        const val MOVING_MPS = 0.6f
         const val STALE_MS = 15 * 60_000L
         const val GEOCODE_MS = 5_000L
         const val MAX_EVENTS = 25

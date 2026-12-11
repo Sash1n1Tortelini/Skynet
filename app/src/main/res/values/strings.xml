@@ -704,6 +704,11 @@
     <string name="skynet_frame_jeans" translatable="false">Jean blue</string>
     <string name="skynet_frame_chalk" translatable="false">Chalky grey</string>
     <string name="skynet_ears_sub" translatable="false">Skynet hears each question with ElevenLabs speech-to-text and answers in the language you spoke. Needs Speech to Text access on the key.</string>
+    <string name="skynet_maps_key" translatable="false">Google Maps key</string>
+    <string name="skynet_maps_key_sub" translatable="false">For what is around you, the way somewhere and walking guidance. Needs Places API (New), Routes API and Street View Static API on the key.</string>
+    <string name="maps_route_channel" translatable="false">Routes</string>
+    <string name="maps_route_title" translatable="false">Walk to %1$s</string>
+    <string name="maps_route_text" translatable="false">Tap to open the route in Google Maps.</string>
     <string name="ai_tts_trying">Saying it…</string>
     <string name="ai_glasses_voice">Glasses\' own voice</string>
     <string name="ai_glasses_voice_sub">Off, answers are spoken with the phone\'s voice.</string>

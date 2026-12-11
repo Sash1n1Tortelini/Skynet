@@ -85,6 +85,8 @@ private class Turn(
     // Skynet: a clip can be taken for this question, and what to do when a look takes longer than a question has.
     val canClip: Boolean = false,
     val slowLook: (() -> Unit)? = null,
+    // Skynet: the answer's language ("bg" or "en"), for the maps tools.
+    val language: String = "en",
 ) {
     val remembered = ArrayList<String>()
     val actions = ArrayList<ToolAction>()
@@ -96,6 +98,9 @@ private class Turn(
     var looks = 0
     var clipped = false
     var cameraActed = false
+    // Skynet: a picture a tool's result comes with other than the glasses' own (Street View), and what it is.
+    var shown: ByteArray? = null
+    var shownNote = ""
     // A tool ran: asking again would run it twice.
     var toolsRan = false
 }
@@ -142,13 +147,18 @@ enum class CameraAction(val tool: String, val title: String, val help: String, v
 /** The model behind the assistant. The conversation comes with each question, from the diary; tools from [hub], [phone] and [handset]. */
 class Brain(
     private val store: AssistantConfigStore, private val diary: Diary, private val hub: McpHub, phone: Phone, private val appTools: AppTools,
-    private val chatGpt: ChatGptPlan, handset: Handset, meetings: Dictaphone? = null,
+    private val chatGpt: ChatGptPlan, handset: Handset, meetings: Dictaphone? = null, walker: Walker? = null,
 ) {
     private val phoneTools = PhoneTools(phone)
     private val handsetTools = HandsetTools(handset) { messaging }
 
     // Skynet: the dictaphone's tools, when there is one.
     private val meetingTools = meetings?.let(::MeetingTools)
+
+    // Skynet: Google Maps and walking guidance, once the wearer has set a Maps key.
+    private val mapsTools = walker?.let(::MapsTools)
+
+    private fun mapsPrompt(): String = mapsTools?.takeIf { it.ready }?.prompt().orEmpty()
 
     /** The phone's notifications, for the message tools; the assistant sets it. */
     @Volatile
@@ -213,7 +223,7 @@ class Brain(
         }
         val turn = Turn(
             box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), deep = deep, talk = talk,
-            canClip = capturePhoto != null, slowLook = slowLook,
+            canClip = capturePhoto != null, slowLook = slowLook, language = if (locale.language == "bg") "bg" else "en",
         )
         // Skynet: the photo that came with the question is the first look.
         if (image != null) turn.looks = 1
@@ -221,7 +231,7 @@ class Brain(
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             (if (audience == Audience.GLASSES) SkynetSpeech.languagePrompt(locale.language) else "") +
             memoryPrompt() +
-            phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() +
+            phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() + mapsPrompt() +
             (if (canEnd) END_PROMPT else "") +
             (if (talk != null) TalkTools.PROMPT else "") +
             (if (image != null && capturePhoto != null) LOOK_AGAIN_PROMPT else "") +
@@ -287,6 +297,13 @@ class Brain(
         write(c, c.model, SkynetMeeting.notesPrompt(language), transcript, MEETING_NOTES_TOKENS, Turn(Toolbox(emptyList(), ""), deep = true, bare = true))
     }
 
+    /** Skynet: a short answer to [question] about [picture], outside the conversation and with no tools: a walk's checks. */
+    suspend fun glance(system: String, question: String, picture: ByteArray): String = withContext(Dispatchers.IO) {
+        val c = ready()
+        check(c.vision) { "the camera is off in Meta AI settings" }
+        ask(c, system, emptyList(), question, picture, null, GLANCE_TOKENS, false, Turn(Toolbox(emptyList(), ""), bare = true)).trim()
+    }
+
     /** The instructions, tool declarations and runner a live audio-to-audio session shares with text answers. */
     internal suspend fun liveTools(
         locale: Locale,
@@ -312,7 +329,7 @@ class Brain(
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
             SkynetSpeech.languagePrompt(locale.language) +
             memoryPrompt() +
-            phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() +
+            phoneTools.prompt + handsetTools.prompt + meetingTools?.prompt().orEmpty() + mapsPrompt() +
             box.prompt +
             (if ((hasCamera || capturePhoto != null) && box.tools.isNotEmpty()) PHOTO_PROMPT else "") +
             (if (note.isNotBlank()) " $note" else "") +
@@ -377,6 +394,7 @@ class Brain(
     /** A tool run for the model: remember or forget, or one of the person's servers'. What it is told back. */
     private suspend fun runTool(name: String, input: JSONObject, turn: Turn): ToolResult {
         turn.toolsRan = true
+        turn.shown = null
         val cameraAction = CameraAction.entries.firstOrNull { it.tool == name }
         if (name == PHOTO_TOOL || name == CLIP_TOOL || cameraAction != null) {
             val result = when {
@@ -430,6 +448,14 @@ class Brain(
             if (name == TalkTools.CLOSE && turn.canEnd) turn.ends = true
             return result
         }
+        mapsTools?.takeIf { it.ready }?.run(name, input, turn.language) { turn.slowLook?.invoke() }?.let { out ->
+            out.action?.let(turn.actions::add)
+            if (out.picture != null && !out.result.isError) {
+                turn.shown = out.picture
+                turn.shownNote = out.pictureNote
+            }
+            return out.result
+        }
         (phoneTools.run(name, input) ?: handsetTools.run(name, input) ?: meetingTools?.run(name, input))?.let { (result, action) ->
             action?.let(turn.actions::add)
             return result
@@ -447,8 +473,16 @@ class Brain(
         return result
     }
 
-    /** Skynet: whether [name]'s result comes with the glasses' picture: a look or a clip. */
-    private fun showsPhoto(name: String) = name == PHOTO_TOOL || name == CLIP_TOOL
+    /** Skynet: the picture [name]'s result [out] comes with: the glasses' look or clip, Street View, or none. */
+    private fun shown(name: String, turn: Turn, out: ToolResult): ByteArray? = when {
+        out.isError -> null
+        name == PHOTO_TOOL || name == CLIP_TOOL -> turn.photo
+        else -> turn.shown
+    }
+
+    /** Skynet: the words that go with [name]'s picture where the picture comes in a message of its own. */
+    private fun shownNote(name: String, turn: Turn): String =
+        if (name == PHOTO_TOOL || name == CLIP_TOOL) "The current view from the glasses." else turn.shownNote.ifEmpty { "The picture from $name." }
 
     /** Skynet: a photo for [turn]; a later one replaces the one before only when it arrives. */
     private suspend fun look(turn: Turn, capture: suspend () -> ByteArray?): ToolResult {
@@ -509,6 +543,7 @@ class Brain(
         addAll(phoneTools.tools)
         addAll(handsetTools.tools)
         meetingTools?.let { addAll(it.tools) }
+        mapsTools?.takeIf { it.ready }?.let { addAll(it.tools) }
         turn.talk?.let { addAll(it.tools) }
         turn.box.tools.forEach { add(Triple(it.name, it.help(), it.tool.schema)) }
         turn.glasses?.tools?.forEach { add(Triple(it.short, it.help, it.schema)) }
@@ -565,9 +600,10 @@ class Brain(
             for (use in uses) {
                 val name = use.getString("name")
                 val out = runTool(name, use.optJSONObject("input") ?: JSONObject(), turn)
-                val result: Any = if (showsPhoto(name) && !out.isError) JSONArray()
+                val picture = shown(name, turn, out)
+                val result: Any = if (picture != null) JSONArray()
                     .put(JSONObject().put("type", "text").put("text", out.text))
-                    .put(claudeImage(checkNotNull(turn.photo))) else out.text
+                    .put(claudeImage(picture)) else out.text
                 results.put(
                     JSONObject().put("type", "tool_result").put("tool_use_id", use.getString("id")).put("content", result)
                         .apply { if (out.isError) put("is_error", true) },
@@ -628,16 +664,20 @@ class Brain(
             check(tools != null) { "the model requested a tool after tools were disabled" }
             messages.put(message)
             var photo: ByteArray? = null
+            var note = ""
             for (call in calls.objects()) {
                 val fn = call.getJSONObject("function")
                 val input = runCatching { JSONObject(fn.optString("arguments")) }.getOrDefault(JSONObject())
                 val out = runTool(fn.getString("name"), input, turn)
                 messages.put(JSONObject().put("role", "tool").put("tool_call_id", call.getString("id")).put("content", out.text))
-                if (showsPhoto(fn.getString("name")) && !out.isError) photo = turn.photo
+                shown(fn.getString("name"), turn, out)?.let {
+                    photo = it
+                    note = shownNote(fn.getString("name"), turn)
+                }
             }
             photo?.let {
                 messages.put(JSONObject().put("role", "user").put("content", JSONArray()
-                    .put(JSONObject().put("type", "text").put("text", "The current view from the glasses."))
+                    .put(JSONObject().put("type", "text").put("text", note))
                     .put(openAiImage(it))))
             }
         }
@@ -694,15 +734,19 @@ class Brain(
             if (calls.isEmpty() || turn == null) return said
             items.forEach(input::put)
             var photo: ByteArray? = null
+            var note = ""
             for (call in calls) {
                 // A function from the namespace may come back named with it.
                 val name = call.getString("name").removePrefix("$NAMESPACE.").removePrefix("${NAMESPACE}__")
                 val args = runCatching { JSONObject(call.optString("arguments")) }.getOrDefault(JSONObject())
                 val out = runTool(name, args, turn)
                 input.put(JSONObject().put("type", "function_call_output").put("call_id", call.getString("call_id")).put("output", out.text))
-                if (showsPhoto(name) && !out.isError) photo = turn.photo
+                shown(name, turn, out)?.let {
+                    photo = it
+                    note = shownNote(name, turn)
+                }
             }
-            photo?.let { input.put(JSONObject().put("role", "user").put("content", inputContent("The current view from the glasses.", it))) }
+            photo?.let { input.put(JSONObject().put("role", "user").put("content", inputContent(note, it))) }
         }
         return said
     }
@@ -813,7 +857,7 @@ class Brain(
                 val response = JSONObject().put("name", name).put("response", JSONObject().put(if (out.isError) "error" else "result", out.text))
                 call.optString("id").takeIf { it.isNotEmpty() }?.let { response.put("id", it) }
                 results.put(JSONObject().put("functionResponse", response))
-                if (showsPhoto(name) && !out.isError) photo = turn.photo
+                shown(name, turn, out)?.let { photo = it }
             }
             photo?.let { results.put(geminiImage(it)) }
             contents.put(geminiTurn("user", results))
@@ -1033,6 +1077,7 @@ class Brain(
         // Skynet: a meeting's notes read an hour of talk and think it over.
         const val NOTES_READ_MS = 300_000
         const val MEETING_NOTES_TOKENS = 3_000
+        const val GLANCE_TOKENS = 200
         const val PHONE_TOKENS = 900
         const val SYSTEM_PROMPT =
             "You are Skynet, the voice assistant in a pair of Meta smart glasses, run by the wearer's own app, Skynet. " +

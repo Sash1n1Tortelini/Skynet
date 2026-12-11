@@ -9,6 +9,27 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-11
+
+Maps: what is around you, which building you are looking at, the way somewhere, and walking guidance that looks
+through the glasses at the turns.
+
+### Added
+- With your own Google Maps key (Settings, Meta AI, Google Maps key; the key needs Places API (New), Routes API and
+  Street View Static API), ask what is around you, or where the nearest pharmacy is: each place comes with how far
+  and which way it is, "ahead on the left" while you walk, compass points while you stand still.
+- "What building is this?": the model compares the glasses' photo with the places within 80 m and with Street View
+  from where you stand, facing north, east, south and west.
+- "How do I get to the National Palace of Culture?" gives the walking distance, the time and the first steps.
+- "Take me to ..." starts walking guidance on the glasses. Each turn is said as you come to it, about 40 m before.
+  At each turn Skynet takes one photo and compares it with Street View of where the route goes, and speaks only
+  when the view clearly does not fit, or to name a landmark at the turn. It says when you go the wrong way, finds a
+  new route when you leave this one, and says when you arrive. "Stop the walk" ends it; it ends by itself after two
+  hours.
+- "Open it in Google Maps" puts the walking route in a notification on the phone; tapping it opens Google Maps.
+- The phone's location is read when you ask, and followed only while a walk runs. With the phone in your pocket,
+  guidance needs Location set to "Allow all the time" for Skynet in Android's settings.
+
 ## [1.8.0] - 2026-12-11
 
 Smarter looking: a photo first, another when it is not clear, a short clip only when a photo cannot show it.

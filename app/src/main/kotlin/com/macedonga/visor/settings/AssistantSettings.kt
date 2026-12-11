@@ -509,6 +509,14 @@ fun AssistantSettingsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = 
                         val refused = config.webSearch && "${config.provider.name} ${config.answerModel}" in noSearch
                         VisorToggleRow(model.toggles.byId("web")!!, problem = if (refused) stringResource(R.string.ai_web_unavailable) else null)
                     } else null,
+                    // Skynet: Google Maps for what is around, the way somewhere and walking guidance.
+                    {
+                        ValueRow(
+                            stringResource(R.string.skynet_maps_key),
+                            masked(config.mapsKey) ?: stringResource(R.string.settings_not_set),
+                            onClick = { sheet = "maps_key" }, sub = stringResource(R.string.skynet_maps_key_sub),
+                        )
+                    },
                     { VisorToggleRow(model.toggles.byId("quiet_actions")!!) },
                     { VisorToggleRow(model.toggles.byId("confirm_on_display")!!) },
                     { VisorToggleRow(model.toggles.byId("cards_on_display")!!) },
@@ -629,6 +637,11 @@ fun AssistantSettingsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = 
         )
         "tts_key" -> TextSheet(
             stringResource(R.string.ai_tts_key), config.ttsApiKey, onSave = { key -> model.store.update { it.copy(ttsApiKey = key.trim()) } },
+            onDismiss = { sheet = null }, secret = true, keyboard = KeyboardType.Password,
+            extra = { set -> ActionPill(stringResource(R.string.ai_paste), { paste(context)?.let { set(it.trim()) } }, quiet = true) },
+        )
+        "maps_key" -> TextSheet(
+            stringResource(R.string.skynet_maps_key), config.mapsKey, onSave = { key -> model.store.update { it.copy(mapsKey = key.trim()) } },
             onDismiss = { sheet = null }, secret = true, keyboard = KeyboardType.Password,
             extra = { set -> ActionPill(stringResource(R.string.ai_paste), { paste(context)?.let { set(it.trim()) } }, quiet = true) },
         )

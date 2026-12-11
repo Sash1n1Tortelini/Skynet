@@ -36,6 +36,8 @@ data class AssistantConfig(
     val ttsVoiceName: String = "",
     // Skynet: hear each question itself, Bulgarian or English, with the speech service's key (ElevenLabs only).
     val skynetEars: Boolean = true,
+    // Skynet: the wearer's Google Maps Platform key, for places, routes and Street View; kept out of backups.
+    val mapsKey: String = "",
     // No spoken answer when every tool the model used did what was asked, such as music that now plays.
     val quietAfterActions: Boolean = false,
     // The language the wearer speaks, as a BCP 47 tag, when the glasses have no pack for it; empty, the glasses' own.
@@ -311,6 +313,7 @@ class AssistantConfigStore(context: Context) {
             .putString("tts_voice", next.ttsVoice)
             .putString("tts_voice_name", next.ttsVoiceName)
             .putBoolean("skynet_ears", next.skynetEars)
+            .putString("maps_key", next.mapsKey)
             .putString("phrase_base_url", next.phraseBaseUrl)
             .putString("phrase_api_key", next.phraseApiKey)
             .putString("phrase_model", next.phraseModel)
@@ -361,6 +364,7 @@ class AssistantConfigStore(context: Context) {
             ttsVoice = prefs.getString("tts_voice", d.ttsVoice).orEmpty(),
             ttsVoiceName = prefs.getString("tts_voice_name", d.ttsVoiceName).orEmpty(),
             skynetEars = prefs.getBoolean("skynet_ears", d.skynetEars),
+            mapsKey = prefs.getString("maps_key", d.mapsKey).orEmpty(),
             phraseBaseUrl = prefs.getString("phrase_base_url", d.phraseBaseUrl).orEmpty(),
             phraseApiKey = prefs.getString("phrase_api_key", d.phraseApiKey).orEmpty(),
             phraseModel = prefs.getString("phrase_model", d.phraseModel).orEmpty(),
