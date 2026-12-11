@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -41,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -51,10 +51,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +85,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import com.macedonga.visor.AboutKey
+import com.macedonga.visor.AccountsKey
 import com.macedonga.visor.AdvancedKey
 import com.macedonga.visor.AppsKey
 import com.macedonga.visor.AssistantSettingsKey
@@ -91,19 +94,18 @@ import com.macedonga.visor.BuildConfig
 import com.macedonga.visor.DeviceKey
 import com.macedonga.visor.EventLogKey
 import com.macedonga.visor.FlagsKey
-import com.macedonga.visor.AccountsKey
 import com.macedonga.visor.GlassesKey
 import com.macedonga.visor.IntegrationsKey
-import com.macedonga.visor.WifiNetworksKey
 import com.macedonga.visor.LanguageKey
 import com.macedonga.visor.LiveSettingsKey
-import com.macedonga.visor.OnboardingKey
 import com.macedonga.visor.MemoriesKey
 import com.macedonga.visor.NotifyAppsKey
+import com.macedonga.visor.OnboardingKey
 import com.macedonga.visor.PhoneAccessKey
 import com.macedonga.visor.R
 import com.macedonga.visor.SettingsGroupKey
 import com.macedonga.visor.TopicKey
+import com.macedonga.visor.WifiNetworksKey
 import com.macedonga.visor.band.BandLink
 import com.macedonga.visor.band.BandPair
 import com.macedonga.visor.band.BandPeers
@@ -158,8 +160,8 @@ import com.macedonga.visor.stage.sheetShape
 import com.macedonga.visor.stage.stageSpot
 import com.macedonga.visor.stage.turnsThePair
 import com.macedonga.visor.ui.VisorIcons
-import com.macedonga.visor.ui.rememberTrailingFold
 import com.macedonga.visor.ui.lineLimit
+import com.macedonga.visor.ui.rememberTrailingFold
 import com.macedonga.visor.update.Updates
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
@@ -231,6 +233,14 @@ fun SettingsScreen(open: (NavKey) -> Unit, model: SettingsViewModel = hiltViewMo
             if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset.toFloat() else fullPx
         }
         fun restHeight() = fullPx - scrollFold * (fullPx - stripPx)
+        // Skynet: while searching, the stage folds away so the field sits under the bar and its results stay above the
+        // keyboard; the room under them lets the list scroll that far however few they are.
+        var searching by remember { mutableStateOf(false) }
+        val seeking = searching || query.isNotBlank()
+        val ime = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+        LaunchedEffect(seeking) {
+            if (seeking) list.animateScrollToItem(0, (fullPx - stripPx).toInt().coerceAtLeast(0))
+        }
         // Folded, the pair sits in the strip under the bar.
         val spot = stageSpot(closedOf(glasses, mood, stage.lastFolded), liveliness(mood)) {
             folding(fullPx, stripPx, scrollFold, HOME_STRIP_SCALE, barPx + pairPx / 2)
@@ -253,11 +263,14 @@ fun SettingsScreen(open: (NavKey) -> Unit, model: SettingsViewModel = hiltViewMo
                     shape = sheetShape(restTop, SHEET_RADIUS.toPx())
                 }
                 .drawBehind { drawRect(colors.surface) },
-            contentPadding = PaddingValues(bottom = bottom + 40.dp),
+            contentPadding = PaddingValues(bottom = if (seeking) maxOf(ime + 16.dp, maxHeight - strip) else bottom + 40.dp),
         ) {
             item(key = "stage") { Spacer(Modifier.fillMaxWidth().height(stageHeight)) }
             item(key = "search") {
-                SearchField(query, { query = it }, stringResource(R.string.settings_search), Modifier.padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 18.dp))
+                SearchField(
+                    query, { query = it }, stringResource(R.string.settings_search),
+                    Modifier.padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 18.dp).onFocusChanged { searching = it.hasFocus },
+                )
             }
             if (hits == null) {
                 item(key = "tiles") { Tiles(model, open) }

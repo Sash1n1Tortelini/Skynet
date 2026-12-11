@@ -235,8 +235,9 @@ class Assistant(
             return null
         }
         val started = System.currentTimeMillis()
+        val wait = SkynetSpeech.hearWaitMs(SkynetSpeech.wavMs(audio.size))
         val heard = try {
-            withTimeoutOrNull(SkynetSpeech.HEAR_WAIT_MS) { hearBgEn(store.config.value, audio) ?: Heard("", "") }
+            withTimeoutOrNull(wait) { hearBgEn(store.config.value, audio) ?: Heard("", "") }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
@@ -245,7 +246,7 @@ class Assistant(
         }
         val ms = System.currentTimeMillis() - started
         if (heard == null) {
-            say("Skynet: no words from speech-to-text in $ms ms; going by the glasses' words")
+            say("Skynet: no words from speech-to-text in $ms ms (waited ${wait / 1000} s for ${SkynetSpeech.wavMs(audio.size) / 1000} s of audio); going by the glasses' words")
             return null
         }
         val words = withoutWakeWord(heard.text)
@@ -253,7 +254,8 @@ class Assistant(
             say("Skynet: heard no question in $ms ms")
             return null
         }
-        say("Skynet: heard \"$words\" in ${heard.language}, $ms ms")
+        val again = heard.detected?.let { " (taken first for $it, transcribed again)" }.orEmpty()
+        say("Skynet: heard \"$words\" in ${heard.language}$again, $ms ms")
         return words to Locale.forLanguageTag(SkynetSpeech.localeTag(heard.language))
     }
 
@@ -314,6 +316,7 @@ class Assistant(
                                 .onFailure { return@launch say("The follow-up did not reach the glasses: ${it.message}") }
                             l.claimed.add(sub)
                             // Skynet: the follow-up in the language it was said in, not the phone recogniser's.
+                            if (skynetHears()) l.askedAt[sub] = System.currentTimeMillis()
                             val heard = if (skynetHears()) hear(turnEars.wav(startMs, endMs)) else null
                             heard?.let { l.heardIn[sub] = it.second }
                             val said = heard?.first ?: text
@@ -330,6 +333,7 @@ class Assistant(
                             if (link !== l || interaction in l.closed || !l.claimed.add(interaction)) return@launch
                             l.fresh.add(interaction)
                             // Skynet: the question in the language it was said in.
+                            if (skynetHears()) l.askedAt[interaction] = System.currentTimeMillis()
                             val heard = if (skynetHears()) hear(turnEars.wav()) else null
                             heard?.let { l.heardIn[interaction] = it.second }
                             val question = heard?.first ?: asked().ifEmpty { text }
@@ -369,6 +373,25 @@ class Assistant(
             l.words.remove(micInteraction)
             say("Sending ${audio.size / 1000} KB of audio: the glasses left this question to the server")
             answer(l, interaction, "", Visual.NONE, audio = audio, fallbackTranscript = question)
+        }
+        // Skynet: a question that neither the glasses nor the phone's recogniser made words of, as a Bulgarian sentence
+        // can be while both listen for English, still has its audio, and speech-to-text hears it. Never with direct audio on.
+        if (skynetHears()) scope.launch {
+            ended.await()
+            delay(QUESTION_GRACE_MS)
+            val interaction = l.partnerInteraction(micInteraction)
+            if (link !== l || interaction in l.closed || interaction in l.partnerTurns || interaction in l.claimed) return@launch
+            val audio = turnEars.wav(minMs = UNCLAIMED_AUDIO_MS) ?: return@launch
+            if (!l.claimed.add(interaction)) return@launch
+            l.fresh.add(interaction)
+            l.askedAt[interaction] = System.currentTimeMillis()
+            say("Skynet: no words for this question from the glasses or the phone; hearing its ${SkynetSpeech.wavMs(audio.size) / 1000} s of audio")
+            val heard = hear(audio)
+            val question = heard?.first ?: asked().ifEmpty { return@launch say("Skynet: nothing to answer") }
+            heard?.let { l.heardIn[interaction] = it.second }
+            l.words.remove(micInteraction)
+            say("Heard \"$question\": the glasses left this question to the server")
+            answer(l, interaction, question, Visual.NONE, fallbackTranscript = question)
         }
     }
 
@@ -560,6 +583,9 @@ class Assistant(
         val noPhotoWhy = ConcurrentHashMap<String, String>()
         // Skynet: the language each question was heard in, for its answer.
         val heardIn = ConcurrentHashMap<String, Locale>()
+        // Skynet: when each question heard by speech-to-text was asked, so the time spent hearing it comes out of
+        // the time the glasses give its answer.
+        val askedAt = ConcurrentHashMap<String, Long>()
         // Questions typed or handwritten on the Display (ev341): no microphone, so no stream id for the phone's voice.
         val written: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     }
@@ -1192,6 +1218,7 @@ class Assistant(
             val ended = micEnded
             val followUp = m[11] in FOLLOW_UP_INVOCATIONS
             val glasses = toolbox(l, m)
+            l.askedAt[interaction] = System.currentTimeMillis()
             scope.launch {
                 if (!followUp && ended != null) withTimeoutOrNull(AUDIO_TAIL_MS) { ended.await() }
                 if (link !== l || interaction in l.closed) return@launch
@@ -1576,7 +1603,9 @@ class Assistant(
         val reply = try {
             // The glasses give up after their processing timeout; speech and streaming need the last seconds of it.
             val budget = (processingTimeoutS() ?: FACTORY_PROCESSING_S) * 1000 - DELIVERY_MS
-            val left = (budget - (System.currentTimeMillis() - started)).coerceAtLeast(MIN_MODEL_MS)
+            // Skynet: from when the question was asked, so time spent hearing it is not given twice.
+            val asked = l.askedAt.remove(interaction) ?: started
+            val left = (budget - (System.currentTimeMillis() - asked)).coerceAtLeast(MIN_MODEL_MS)
             withTimeout(left) {
                 brain.answer(withoutCustomWake(transcript), speech, pastOf(turn), image, note, glasses = glasses,
                     canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn,

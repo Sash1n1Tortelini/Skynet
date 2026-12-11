@@ -9,6 +9,39 @@ GitHub release notes.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
+Skynet's own look, in the black and red of its icon.
+
+### Changed
+- The opening is Skynet's reticle instead of Visor's V: the corner brackets lock in, the ring draws, a scan line
+  crosses the screen, the eye ignites and SKYNET types out, then the mark rises into the glasses. The system splash
+  shows the reticle unlit, so the app takes over from it without a jump. About 2.2 s in all.
+- Skynet red is the action colour: switches, sliders, progress, chosen options and the main buttons are red with
+  black text, where they were white.
+- Black with dark warm greys, faint red lines between rows, cards with tighter corners and red HUD corner brackets,
+  and section headings as HUD labels in spaced JetBrains Mono capitals.
+- The glasses' glow on the home screen and in the widget is red; charging still turns it green.
+- Errors, recording and live use a lighter red, so they stay apart from the controls.
+
+### Added
+- The home shows Meta's own picture of your pair, in its real colours, as the Meta AI app does. The 3D model
+  stands in until the picture has come, and when Meta has none. "Meta's picture of the pair" in Settings → Glasses
+  switches back to the 3D model, which turns and folds with the glasses.
+- The 3D model comes in more colours, picked from your Meta account as before: clear acetate showing the
+  electronics inside (dark along the brow, grey along the temples), transparent brown, jean blue and chalky grey,
+  besides black and tortoise. Brown lenses are new (and can be chosen as the pair's lenses), and blue lenses are a
+  deeper navy. The model is a Wayfarer; other frame styles show Meta's picture whatever the switch says.
+- JetBrains Mono (SIL Open Font License 1.1), bundled with its licence.
+
+### Fixed
+- Typing in the Settings search hid the results under the keyboard. Searching now folds the glasses away so the
+  field sits under the top bar and the results stay above the keyboard, however few there are.
+- A Bulgarian sentence could be answered from the glasses' English words, and the answer then said the glasses
+  were set to English. Skynet now hears a question even when neither the glasses nor the phone made words of it,
+  gives speech-to-text 5 to 10 seconds by the question's length, counts that time in the answer's, and never tells
+  the model about a language setting: words that make no sense get a short "say that again" in Bulgarian.
+
 ## [1.0.0] - 2026-12-11
 
 The first numbered release. Skynet is Visor v3.5.1 for Ray-Ban Meta Gen 1, made to understand and answer in

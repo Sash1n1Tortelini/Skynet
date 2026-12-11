@@ -89,8 +89,26 @@ object Speech {
     /** Speech-to-text models, best first; a refused one gives way to the next. */
     val SCRIBE_MODELS = listOf("scribe_v3", "scribe_v2", "scribe_v1")
 
-    /** How long a question's transcription may take before the glasses' own words are used. */
-    const val HEAR_WAIT_MS = 4_000L
+    /**
+     * How long a question's transcription may take before the glasses' own words are used: 5 s, and half a second more
+     * for each second of the question, up to 10 s. A sentence can need a second pass, when Bulgarian is taken for
+     * Russian or Macedonian, and its upload takes longer on mobile data.
+     */
+    fun hearWaitMs(audioMs: Long): Long = (5_000L + audioMs.coerceAtLeast(0) / 2).coerceAtMost(10_000L)
+
+    /** A 16 kHz, 16-bit mono WAV's length in milliseconds, past its 44-byte header. */
+    fun wavMs(bytes: Int): Long = ((bytes - 44).coerceAtLeast(0) / 32).toLong()
+
+    /**
+     * The model's note on the wearer's languages, in place of Visor's "The glasses are set to ...": Skynet hears Bulgarian
+     * and English whatever the glasses are set to, so an answer never sends the wearer to a language setting. [heard] is
+     * the question's language, "bg" or "en".
+     */
+    fun languagePrompt(heard: String): String =
+        " The wearer speaks Bulgarian and English; this question was heard as ${if (heard == "bg") "Bulgarian" else "English"}." +
+            " Answer in the language of the question. Words that make no sense were most likely Bulgarian misheard as" +
+            " English: say in one short Bulgarian sentence that you did not catch it and ask them to say it again." +
+            " Never mention a language setting."
 
     /** Skynet hears the questions itself while it is on and the speech service is ElevenLabs with a key. */
     fun hears(enabled: Boolean, baseUrl: String, apiKey: String): Boolean = enabled && apiKey.isNotBlank() && isElevenLabs(baseUrl)

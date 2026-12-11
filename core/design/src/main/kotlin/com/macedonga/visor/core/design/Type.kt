@@ -21,6 +21,14 @@ private fun inter(weight: Int, opticalSize: Float) = Font(
 
 private fun family(weight: Int, opticalSize: Float) = FontFamily(inter(weight, opticalSize))
 
+/** Skynet: JetBrains Mono, the OFL variable file, for HUD labels; one instance per weight asked for. */
+@OptIn(ExperimentalTextApi::class)
+private fun mono(vararg weights: Int) = FontFamily(
+    weights.map { w ->
+        Font(resId = R.font.jetbrains_mono, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
+    },
+)
+
 /** Numerals are tabular, so a percentage or a counter does not shift its neighbours as it changes. */
 private const val TABULAR = "tnum"
 
@@ -54,6 +62,11 @@ data class VisorTypography(
     val readoutSmall: TextStyle = TextStyle(
         fontFamily = family(400, 24f), fontWeight = FontWeight(400),
         fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = (-0.02).em, fontFeatureSettings = TABULAR,
+    ),
+    /** Skynet: a HUD label over a card, set in capitals by its caller. */
+    val hud: TextStyle = TextStyle(
+        fontFamily = mono(500, 700), fontWeight = FontWeight(500),
+        fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.16.em,
     ),
 )
 

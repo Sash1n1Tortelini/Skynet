@@ -23,9 +23,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.progressSemantics
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -57,6 +54,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -65,6 +64,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -93,12 +93,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -150,9 +153,10 @@ import com.macedonga.visor.ui.Haptics
 import com.macedonga.visor.ui.VisorIcons
 import com.macedonga.visor.ui.asHeading
 import com.macedonga.visor.ui.lineLimit
-import com.macedonga.visor.ui.switchRow
 import com.macedonga.visor.ui.rememberHaptics
+import com.macedonga.visor.ui.switchRow
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -370,14 +374,16 @@ private fun NoticePill(notice: PageNotice, modifier: Modifier) {
 internal val BAR = 56.dp
 private val BAR_FADE = 28.dp
 internal val SIDE = 24.dp
-val CARD_RADIUS = 18.dp
+// Skynet: tighter corners, a HUD panel rather than a soft card.
+val CARD_RADIUS = 10.dp
 
 /** A run of rows on a raised card. */
 @Composable
 fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     CompositionLocalProvider(LocalOnSheet provides false) {
         Column(
-            modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(CARD_RADIUS)).background(Visor.colors.raised),
+            modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(CARD_RADIUS)).background(Visor.colors.raised)
+                .hudCorners(Visor.colors.accent, topStart = true, bottomEnd = true),
             content = content,
         )
     }
@@ -424,7 +430,8 @@ fun <T> LazyListScope.cardItems(items: List<T>, key: (T) -> Any, row: @Composabl
         Column(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
-                .background(Visor.colors.raised),
+                .background(Visor.colors.raised)
+                .hudCorners(Visor.colors.accent, topStart = i == 0, bottomEnd = i == items.lastIndex),
         ) {
             if (i > 0) Hairline()
             row(item)
@@ -432,12 +439,52 @@ fun <T> LazyListScope.cardItems(items: List<T>, key: (T) -> Any, row: @Composabl
     }
 }
 
-/** A small grey heading over a card. */
+/** Skynet: a heading over a card, as a HUD label: a red square, then the words in spaced capitals. */
 @Composable
 fun SectionLabel(text: String) {
     val inset = if (LocalOnSheet.current) SIDE else 32.dp
-    Text(text, style = Visor.type.label, color = Visor.colors.textSecondary, modifier = Modifier.asHeading().padding(start = inset, end = inset, top = 28.dp, bottom = 8.dp))
+    Row(
+        Modifier.asHeading().padding(start = inset, end = inset, top = 28.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(6.dp).background(Visor.colors.accent))
+        Text(text.uppercase(Locale.getDefault()), style = Visor.type.hud, color = Visor.colors.textSecondary)
+    }
 }
+
+/**
+ * Skynet: the HUD's red corner brackets, at the top-left and the bottom-right corner, bent to the card's
+ * [CARD_RADIUS] so its clip keeps them whole.
+ */
+fun Modifier.hudCorners(color: Color, topStart: Boolean, bottomEnd: Boolean): Modifier =
+    if (!topStart && !bottomEnd) this else drawWithContent {
+        drawContent()
+        val stroke = 1.5.dp.toPx()
+        val half = stroke / 2
+        val r = CARD_RADIUS.toPx() - half
+        val arm = 14.dp.toPx()
+        val w = size.width
+        val h = size.height
+        if (topStart) {
+            val path = Path().apply {
+                moveTo(half, half + r + arm)
+                lineTo(half, half + r)
+                arcTo(Rect(half, half, half + 2 * r, half + 2 * r), 180f, 90f, false)
+                lineTo(half + r + arm, half)
+            }
+            drawPath(path, color, style = Stroke(stroke))
+        }
+        if (bottomEnd) {
+            val path = Path().apply {
+                moveTo(w - half, h - half - r - arm)
+                lineTo(w - half, h - half - r)
+                arcTo(Rect(w - half - 2 * r, h - half - 2 * r, w - half, h - half), 0f, 90f, false)
+                lineTo(w - half - r - arm, h - half)
+            }
+            drawPath(path, color, style = Stroke(stroke))
+        }
+    }
 
 /** A note under a card. */
 @Composable
@@ -582,15 +629,15 @@ private fun RowText(overline: String?, title: String, changed: Boolean, value: S
     }
 }
 
-/** The mark of a choice among several: a white disc with a check when chosen, an empty ring when not. */
+/** The mark of a choice among several: a red disc with a check when chosen, an empty ring when not. */
 @Composable
 fun ChoiceMark(chosen: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(22.dp)
             .clip(CircleShape)
-            .background(if (chosen) Color.White else Color.Transparent)
-            .border(1.5.dp, if (chosen) Color.White else Visor.colors.textTertiary, CircleShape),
+            .background(if (chosen) Visor.colors.accent else Color.Transparent)
+            .border(1.5.dp, if (chosen) Visor.colors.accent else Visor.colors.textTertiary, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (chosen) Icon(VisorIcons.Check, null, Modifier.size(16.dp), tint = Color.Black)
@@ -629,7 +676,7 @@ fun RoundIcon(
 
 /** How far something has come, or a turning arc before it starts. */
 @Composable
-fun ProgressRing(progress: Float?, modifier: Modifier = Modifier, color: Color = Color.White) {
+fun ProgressRing(progress: Float?, modifier: Modifier = Modifier, color: Color = Visor.colors.accent) {
     val spin = rememberInfiniteTransition(label = "spin")
     val turn by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "turn")
     val shown by animateFloatAsState(progress ?: 0f, tween(300), label = "progress")
@@ -644,12 +691,12 @@ fun ProgressRing(progress: Float?, modifier: Modifier = Modifier, color: Color =
     }
 }
 
-/** How far something has come: a thin track filling white. */
+/** How far something has come: a thin track filling red. */
 @Composable
 fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     val shown = fraction.coerceIn(0f, 1f)
     Box(modifier.fillMaxWidth().height(2.dp).clip(CircleShape).background(Visor.colors.control).progressSemantics(shown)) {
-        Box(Modifier.fillMaxWidth(shown).fillMaxHeight().background(Color.White))
+        Box(Modifier.fillMaxWidth(shown).fillMaxHeight().background(Visor.colors.accent))
     }
 }
 
@@ -663,7 +710,7 @@ fun VisorSwitch(on: Boolean) {
         // Its row carries the state for TalkBack (switchRow); the switch itself is only drawn.
         modifier = Modifier.padding(start = 12.dp).clearAndSetSemantics {},
         colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.Black, checkedTrackColor = Color.White, checkedBorderColor = Color.Transparent,
+            checkedThumbColor = Color.Black, checkedTrackColor = colors.accent, checkedBorderColor = Color.Transparent,
             uncheckedThumbColor = colors.textSecondary, uncheckedTrackColor = colors.control, uncheckedBorderColor = Color.Transparent,
         ),
     )
@@ -760,7 +807,7 @@ fun <T> Pills(options: List<Pair<T, String>>, selected: T?, on: Color = Visor.co
     FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((value, label) in options) {
             val chosen = value == selected
-            val back by animateColorAsState(if (chosen) Color.White else on, tween(180), label = "pill")
+            val back by animateColorAsState(if (chosen) Visor.colors.accent else on, tween(180), label = "pill")
             val ink = if (chosen) Color.Black else Visor.colors.textPrimary
             Text(
                 label,
@@ -806,8 +853,8 @@ fun SliderRow(
                 steps = steps,
                 enabled = !locked,
                 colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
+                    thumbColor = Visor.colors.accent,
+                    activeTrackColor = Visor.colors.accent,
                     inactiveTrackColor = Visor.colors.control,
                     activeTickColor = Color.Transparent,
                     inactiveTickColor = Color.Transparent,
@@ -855,7 +902,7 @@ fun ActionPill(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
         modifier = modifier
             .alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(50))
-            .background(if (quiet) Visor.colors.control else Color.White)
+            .background(if (quiet) Visor.colors.control else Visor.colors.accent)
             .clickable(interactionSource = null, indication = ripple(color = ink), enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 10.dp),
     )
@@ -878,7 +925,7 @@ fun WidePill(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, q
                 alpha = shown
             }
             .clip(RoundedCornerShape(50))
-            .background(if (quiet) Visor.colors.control else Visor.colors.textPrimary)
+            .background(if (quiet) Visor.colors.control else Visor.colors.accent)
             .clickable(interactionSource = touch, indication = null, enabled = enabled && !busy, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,

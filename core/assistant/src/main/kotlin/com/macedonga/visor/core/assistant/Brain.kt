@@ -9,6 +9,7 @@ import com.macedonga.visor.core.assistant.mcp.ToolAction
 import com.macedonga.visor.core.assistant.mcp.ToolResult
 import com.macedonga.visor.core.assistant.mcp.Toolbox
 import com.macedonga.visor.core.connection.objects
+import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.Normalizer
@@ -192,7 +193,7 @@ class Brain(
         val turn = Turn(box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools())
         val baseSystem = (if (audience == Audience.PHONE) PHONE_PROMPT else SYSTEM_PROMPT) +
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
-            (if (audience == Audience.GLASSES) " The glasses are set to ${locale.getDisplayLanguage(Locale.ENGLISH)}." else "") +
+            (if (audience == Audience.GLASSES) SkynetSpeech.languagePrompt(locale.language) else "") +
             memoryPrompt() +
             phoneTools.prompt + handsetTools.prompt +
             (if (canEnd) END_PROMPT else "") +
@@ -275,7 +276,7 @@ class Brain(
         val allSpecs = specs(c, seed)
         val system = SYSTEM_PROMPT +
             " It is ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.ENGLISH))}." +
-            " The glasses are set to ${locale.getDisplayLanguage(Locale.ENGLISH)}." +
+            SkynetSpeech.languagePrompt(locale.language) +
             memoryPrompt() +
             phoneTools.prompt + handsetTools.prompt +
             box.prompt +

@@ -177,4 +177,24 @@ class SpeechTest {
         assertArrayEquals(shortArrayOf(1, Short.MAX_VALUE, Short.MIN_VALUE, -1), Speech.pcm16le(bytes))
         assertEquals(0, Speech.pcm16le(ByteArray(0)).size)
     }
+
+    @Test
+    fun longerQuestionsGetLongerToBeHeard() {
+        assertEquals(5_500L, Speech.hearWaitMs(1_000))
+        assertEquals(8_000L, Speech.hearWaitMs(6_000))
+        assertEquals(10_000L, Speech.hearWaitMs(30_000))
+        assertEquals(5_000L, Speech.hearWaitMs(-5))
+        assertEquals(1_000L, Speech.wavMs(44 + 32_000))
+        assertEquals(0L, Speech.wavMs(10))
+    }
+
+    @Test
+    fun theModelIsNeverToldOfALanguageSetting() {
+        val bg = Speech.languagePrompt("bg")
+        val en = Speech.languagePrompt("en")
+        assertTrue(bg.contains("heard as Bulgarian"))
+        assertTrue(en.contains("heard as English"))
+        assertTrue(bg.startsWith(" ") && bg.endsWith("."))
+        assertFalse(en.contains("set to"))
+    }
 }

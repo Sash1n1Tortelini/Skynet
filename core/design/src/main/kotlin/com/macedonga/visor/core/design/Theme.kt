@@ -39,11 +39,11 @@ object Visor {
         @Composable @ReadOnlyComposable get() = LocalVisorTypography.current
 }
 
-/** Feeds Visor's values to the M3 components that read a colour scheme: white is the action colour. */
+/** Feeds Skynet's values to the M3 components that read a colour scheme: its red is the action colour. */
 private fun VisorColors.toMaterialScheme() = darkColorScheme(
-    primary = textPrimary,
+    primary = accent,
     onPrimary = canvas,
-    primaryContainer = textPrimary,
+    primaryContainer = accent,
     onPrimaryContainer = canvas,
     inversePrimary = canvas,
     secondary = control,

@@ -383,10 +383,12 @@ fun HomeScreen(
     val look by model.looks.look.collectAsStateWithLifecycle()
     val shownLook = if (other) shown?.let { looks[it.serial] } else look
     // The model is a Wayfarer: another frame, or a pair not connected, shows as Meta pictures it, once Meta has.
-    val currentPicture = current?.takeIf { !modelled(looks[it]) }?.let(pictures::get)
+    // Skynet: so does this pair, in its real colours, unless the 3D model is chosen.
+    val pictureFirst by model.looks.pictureFirst.collectAsStateWithLifecycle()
+    val currentPicture = current?.takeIf { pictureFirst || !modelled(looks[it]) }?.let(pictures::get)
     val picture = when {
         other -> shown?.let { pictures[it.serial] }
-        !modelled(shownLook) -> currentPicture
+        pictureFirst || !modelled(shownLook) -> currentPicture
         else -> null
     }
     SideEffect {

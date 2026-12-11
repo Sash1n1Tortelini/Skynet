@@ -215,6 +215,14 @@ fun GlassesPage(open: (NavKey) -> Unit, model: GlassesPageModel = hiltViewModel(
                     look?.let { l -> l.lensName ?: l.lens }?.let { v ->
                         @Composable { ValueRow(stringResource(R.string.glasses_lenses), v, onClick = serial?.let { { pickingLens = true } }) }
                     },
+                    // Skynet: Meta's own picture of the pair on the home, or the 3D model.
+                    {
+                        val pictureFirst by model.looks.pictureFirst.collectAsStateWithLifecycle()
+                        ToggleRow(
+                            stringResource(R.string.skynet_pair_picture), pictureFirst, onChange = model.looks::setPictureFirst,
+                            sub = stringResource(R.string.skynet_pair_picture_sub),
+                        )
+                    },
                     {
                         ValueRow(
                             stringResource(R.string.glasses_firmware), info?.build?.let(::firmwareWords) ?: stringResource(R.string.settings_unknown),

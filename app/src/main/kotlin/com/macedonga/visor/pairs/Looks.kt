@@ -56,6 +56,17 @@ class Looks @Inject constructor(
     val asking: StateFlow<Boolean> = _asking.asStateFlow()
     val problem: StateFlow<LookProblem?> = _problem.asStateFlow()
 
+    // Skynet: the stage shows Meta's own picture of the pair, in its real colours as the Meta AI app has it, unless
+    // the 3D model is chosen; the model stands in until the picture has come, and when Meta has none.
+    private val stagePrefs = appContext.getSharedPreferences("stage_look", Context.MODE_PRIVATE)
+    private val _pictureFirst = MutableStateFlow(stagePrefs.getBoolean(KEY_PICTURE_FIRST, true))
+    val pictureFirst: StateFlow<Boolean> = _pictureFirst.asStateFlow()
+
+    fun setPictureFirst(on: Boolean) {
+        _pictureFirst.value = on
+        stagePrefs.edit().putBoolean(KEY_PICTURE_FIRST, on).apply()
+    }
+
     private val _all = MutableStateFlow(
         prefs.all.mapNotNull { (key, text) ->
             if (key.startsWith(LOOK) && text is String) decode(text)?.let { key.removePrefix(LOOK).let { s -> s to applied(s, it) } } else null
@@ -216,6 +227,7 @@ class Looks @Inject constructor(
 
     companion object {
         private const val LOOK = "look_"
+        private const val KEY_PICTURE_FIRST = "picture_first"
         private const val LENS = "lens_"
 
         /** The lenses the person may choose, as codes the stage tints, with their names. */
@@ -224,6 +236,7 @@ class Looks @Inject constructor(
             "G15GREEN" to R.string.glasses_lens_green,
             "GRAPHITE" to R.string.glasses_lens_graphite,
             "CLEAR" to R.string.glasses_lens_clear,
+            "BROWN" to R.string.skynet_lens_brown,
         )
         val LENS_CHOICES: List<String> get() = LENS_NAMES.keys.toList()
         private const val NO_RECORD = "no_record_"

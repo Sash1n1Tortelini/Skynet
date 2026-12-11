@@ -41,9 +41,10 @@ fun lookOf(mood: Mood, c: VisorColors): LightLook = when (mood) {
         level = 0.5f, spread = 0.86f, breathSeconds = 4f, breathDepth = 0.55f, warp = 0.24f,
     )
     Mood.CONNECTED -> LightLook(c.lightNeutral, c.lightWarm, level = 1f, spread = 1f, breathSeconds = 9f, breathDepth = 0.06f)
-    // Charging, above all in the case, the light leans clearly green, bright enough that the pair reads.
+    // Charging, above all in the case, the light leans clearly green, bright enough that the pair reads. Skynet: from
+    // the pale core, since green mixed into its red rim goes muddy.
     Mood.CHARGING, Mood.IN_CASE -> LightLook(
-        lerp(c.lightWarm, HUE_CHARGING, 0.35f), lerp(c.lightWarm, HUE_CHARGING, 0.55f),
+        lerp(c.lightNeutral, HUE_CHARGING, 0.5f), lerp(c.lightNeutral, HUE_CHARGING, 0.75f),
         level = 0.86f, spread = 0.86f, breathSeconds = 6f, breathDepth = 0.2f, warp = 0.14f,
     )
     Mood.RECORDING -> LightLook(

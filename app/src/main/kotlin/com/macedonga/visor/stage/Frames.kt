@@ -15,8 +15,17 @@ fun variantsOf(look: GlassesLook?): List<String> {
     val color = look?.color?.lowercase()
     val tint = lensTint(look?.lens)
     val finish = if (color?.startsWith("matte") == true) "matte" else "shiny"
-    // Havana and other tortoiseshells have their own frame; any other colour gets the black one, shiny or matte.
-    val frame = if (color != null && TORTOISE.any { it in color }) "havana" else finish
+    // Havana and other tortoiseshells have their own frame. Skynet: so have caramel and clear acetate (showing the
+    // electronics inside), jean blue and chalky grey. Any other colour gets the black one, shiny or matte.
+    val frame = when {
+        color == null -> finish
+        TORTOISE.any { it in color } -> "havana"
+        AMBER.any { it in color } -> "amber"
+        CLEAR.any { it in color } -> "clear"
+        JEANS.any { it in color } -> "jeans"
+        CHALK.any { it in color } -> "chalk"
+        else -> finish
+    }
     return listOfNotNull(
         color?.let { c -> look.lens?.let { "${c}_${it.lowercase()}" } },
         color?.let { "${it}_$tint" },
@@ -26,16 +35,21 @@ fun variantsOf(look: GlassesLook?): List<String> {
 }
 
 private val TORTOISE = listOf("havana", "habana", "tortoise")
+private val AMBER = listOf("caramel", "brown", "amber", "honey", "copper", "bronze")
+private val CLEAR = listOf("transparent", "clear", "crystal")
+private val JEANS = listOf("jean", "denim", "blue", "navy")
+private val CHALK = listOf("chalk", "grey", "gray", "sand", "stone", "white")
 
 /**
- * Lenses as a model can tint them: blues and sapphires blue, G15 and other greens green, clear ones clear, any other
- * dark, Transitions too.
+ * Lenses as a model can tint them: blues and sapphires blue, G15 and other greens green, Skynet: browns and ambers
+ * brown; clear ones clear, any other dark, Transitions too.
  */
 private fun lensTint(lens: String?): String = lens?.lowercase().let {
     when {
         it == null -> "clear"
         "blue" in it || "sapphire" in it -> "blue"
         "g15" in it || "green" in it || "emerald" in it -> "green"
+        "brown" in it || "amber" in it || "bronze" in it || "copper" in it -> "brown"
         "transitions" in it -> "graphite"
         it.startsWith("clear") -> "clear"
         else -> "graphite"

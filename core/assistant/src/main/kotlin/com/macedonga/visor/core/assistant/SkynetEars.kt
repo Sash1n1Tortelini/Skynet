@@ -13,8 +13,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** Skynet: what the wearer said, and in which of its languages, "bg" or "en". */
-class Heard(val text: String, val language: String)
+/**
+ * Skynet: what the wearer said, and in which of its languages, "bg" or "en"; [detected] is what speech-to-text first
+ * took it for when that was another language, so it was transcribed again in [language].
+ */
+class Heard(val text: String, val language: String, val detected: String? = null)
 
 // The speech-to-text model that last answered, by address.
 private val hearModels = ConcurrentHashMap<String, String>()
@@ -35,7 +38,7 @@ suspend fun hearBgEn(config: AssistantConfig, wav: ByteArray): Heard? = withCont
     if (first.text.isBlank()) return@withContext null
     Speech.heardLanguage(first.language)?.let { return@withContext Heard(first.text.trim(), it) }
     val again = Speech.retryLanguage(first.language, first.text)
-    scribe(config, base, wav, again).text.trim().takeIf { it.isNotEmpty() }?.let { Heard(it, again) }
+    scribe(config, base, wav, again).text.trim().takeIf { it.isNotEmpty() }?.let { Heard(it, again, first.language ?: "unknown") }
 }
 
 private suspend fun scribe(config: AssistantConfig, base: String, wav: ByteArray, language: String?): Scribed {

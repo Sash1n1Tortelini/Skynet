@@ -692,6 +692,9 @@
     <string name="ai_tts_sample">Hello. This is how answers will sound.</string>
     <string name="skynet_tts_sample_bg" translatable="false">Здравей. Така ще звучат отговорите.</string>
     <string name="skynet_ears" translatable="false">Hear Bulgarian and English</string>
+    <string name="skynet_pair_picture" translatable="false">Meta\'s picture of the pair</string>
+    <string name="skynet_pair_picture_sub" translatable="false">As the Meta AI app shows it, in its real colours. Off: the 3D model, which turns and folds with the glasses.</string>
+    <string name="skynet_lens_brown" translatable="false">Brown</string>
     <string name="skynet_ears_sub" translatable="false">Skynet hears each question with ElevenLabs speech-to-text and answers in the language you spoke. Needs Speech to Text access on the key.</string>
     <string name="ai_tts_trying">Saying it…</string>
     <string name="ai_glasses_voice">Glasses\' own voice</string>
