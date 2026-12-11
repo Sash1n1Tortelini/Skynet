@@ -37,8 +37,9 @@ internal class Visual(
     }
 }
 
-/** A question that is about what the wearer is looking at. */
-internal fun soundsVisual(transcript: String): Boolean = VISUAL.containsMatchIn(transcript.lowercase())
+/** A question that is about what the wearer is looking at; Skynet: in Bulgarian too. */
+internal fun soundsVisual(transcript: String): Boolean =
+    VISUAL.containsMatchIn(transcript.lowercase()) || com.macedonga.visor.core.skynet.Speech.soundsVisual(transcript)
 
 private val VISUAL_WORDS = listOf(
     "look", "looking", "see", "seeing", "read this", "read that", "read the", "describe", "what is this", "what's this",

@@ -8,6 +8,24 @@ below becomes its GitHub release notes.
 
 ## [Unreleased]
 
+## [1.0.0-beta.5] - 2026-12-11
+
+### Added
+- Bulgarian and English with nothing to switch. With the cloud voice on ElevenLabs, Skynet hears each question itself
+  with ElevenLabs speech-to-text, recognises whether it was Bulgarian or English, and answers in that language. An
+  English question keeps the glasses' own understanding (messages, music, calls); a Bulgarian one goes to the model
+  in Bulgarian. Follow-ups, and questions the glasses leave to the phone, are heard the same way. Anything taken for
+  another language is transcribed again as Bulgarian (Cyrillic) or English. The key needs Speech to Text access.
+  It is on by default and can be turned off with "Hear Bulgarian and English", under the voice in Settings → Meta AI.
+- If speech-to-text fails or takes over 4 s, the glasses' own words are used, and the event log says why. Each heard
+  question is logged with its language and how long it took ("Skynet: heard … in bg, 900 ms").
+- Bulgarian questions about what you see ("какво виждам", "прочети това", "опиши") take a photo, like English ones.
+- With no model set up, or when the model fails, the spoken notice is in Bulgarian for a Bulgarian question.
+
+### Changed
+- The release's provenance stamp is tried again after a minute when it fails, so an outage of Sigstore's public log
+  no longer stops a release (it stopped 1.0.0-beta.3).
+
 ## [1.0.0-beta.4] - 2026-12-11
 
 ### Changed
@@ -23,6 +41,9 @@ below becomes its GitHub release notes.
   answer fail over to the phone's voice with "no ElevenLabs voice id is set".
 
 ## [1.0.0-beta.3] - 2026-12-11
+
+Tagged but never released: its release step failed during an outage of Sigstore's public log. Everything in it
+ships in 1.0.0-beta.4.
 
 ### Fixed
 - "What am I looking at?" got no photo on Gen 1: the glasses ignore the phone's shutter unless Meta's Robusta switch

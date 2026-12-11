@@ -691,6 +691,8 @@
     <string name="ai_tts_try">Try this voice</string>
     <string name="ai_tts_sample">Hello. This is how answers will sound.</string>
     <string name="skynet_tts_sample_bg" translatable="false">Здравей. Така ще звучат отговорите.</string>
+    <string name="skynet_ears" translatable="false">Hear Bulgarian and English</string>
+    <string name="skynet_ears_sub" translatable="false">Skynet hears each question with ElevenLabs speech-to-text and answers in the language you spoke. Needs Speech to Text access on the key.</string>
     <string name="ai_tts_trying">Saying it…</string>
     <string name="ai_glasses_voice">Glasses\' own voice</string>
     <string name="ai_glasses_voice_sub">Off, answers are spoken with the phone\'s voice.</string>

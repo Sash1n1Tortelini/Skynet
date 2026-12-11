@@ -219,6 +219,44 @@ class Assistant(
         return c.audioInput && c.provider.audio && !store.cannotHear(c)
     }
 
+    /** Skynet hears each question itself, Bulgarian or English, unless the model takes the audio as it is. */
+    private fun skynetHears(): Boolean {
+        val c = store.config.value
+        return !wantAudio() && SkynetSpeech.hears(c.skynetEars, c.ttsBaseUrl, c.ttsApiKey)
+    }
+
+    /**
+     * Skynet: [audio] as the wearer's words and the locale they are in, by ElevenLabs speech-to-text; null to go by
+     * the glasses' own words (no audio, nothing but the wake word, or no answer in time).
+     */
+    private suspend fun hear(audio: ByteArray?): Pair<String, Locale>? {
+        if (audio == null) {
+            say("Skynet: no audio of the question to hear")
+            return null
+        }
+        val started = System.currentTimeMillis()
+        val heard = try {
+            withTimeoutOrNull(SkynetSpeech.HEAR_WAIT_MS) { hearBgEn(store.config.value, audio) ?: Heard("", "") }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            say("Skynet: speech-to-text failed (${error.message}); going by the glasses' words")
+            return null
+        }
+        val ms = System.currentTimeMillis() - started
+        if (heard == null) {
+            say("Skynet: no words from speech-to-text in $ms ms; going by the glasses' words")
+            return null
+        }
+        val words = withoutWakeWord(heard.text)
+        if (words.isBlank() || isWakeWordOnly(words)) {
+            say("Skynet: heard no question in $ms ms")
+            return null
+        }
+        say("Skynet: heard \"$words\" in ${heard.language}, $ms ms")
+        return words to Locale.forLanguageTag(SkynetSpeech.localeTag(heard.language))
+    }
+
     // The glasses' last language, kept so the speech model can be fetched at launch, before they connect.
     private val speechPrefs = context.getSharedPreferences("speech", Context.MODE_PRIVATE)
     private var lastSpeech = ""
@@ -275,7 +313,11 @@ class Assistant(
                             runCatching { l.mux.send(checkNotNull(l.m0), start, messageType = MT_NET_EVENT) }
                                 .onFailure { return@launch say("The follow-up did not reach the glasses: ${it.message}") }
                             l.claimed.add(sub)
-                            answer(l, sub, if (audio != null) "" else text, Visual.NONE, audio = audio, fallbackTranscript = text)
+                            // Skynet: the follow-up in the language it was said in, not the phone recogniser's.
+                            val heard = if (skynetHears()) hear(turnEars.wav(startMs, endMs)) else null
+                            heard?.let { l.heardIn[sub] = it.second }
+                            val said = heard?.first ?: text
+                            answer(l, sub, if (audio != null) "" else said, Visual.NONE, audio = audio, fallbackTranscript = said)
                         }
                         // Nothing came from the glasses: the whole question was left to the server. Their own
                         // transcript comes only after their stream ends, so wait for that, and never answer the wake word.
@@ -287,7 +329,10 @@ class Assistant(
                             }
                             if (link !== l || interaction in l.closed || !l.claimed.add(interaction)) return@launch
                             l.fresh.add(interaction)
-                            val question = asked().ifEmpty { text }
+                            // Skynet: the question in the language it was said in.
+                            val heard = if (skynetHears()) hear(turnEars.wav()) else null
+                            heard?.let { l.heardIn[interaction] = it.second }
+                            val question = heard?.first ?: asked().ifEmpty { text }
                             val audio = if (wantAudio()) turnEars.wav() else null
                             l.words.remove(micInteraction)
                             say("Heard \"$question\" myself: the glasses left this question to the server")
@@ -304,7 +349,7 @@ class Assistant(
                     l.heard.getOrPut(micInteraction) { CompletableDeferred() }.complete(asked())
                 }
             },
-            keepAudio = wantAudio(),
+            keepAudio = wantAudio() || skynetHears(),
         ).also {
             if (l.earsOf.size >= 4) l.earsOf.keys.firstOrNull { k -> k != micInteraction }?.let(l.earsOf::remove)
             l.earsOf[micInteraction] = it
@@ -513,6 +558,8 @@ class Assistant(
         @Volatile var ev73Ignored = false
         // Skynet: why the shutter took no photo for a question, so the answer can say it.
         val noPhotoWhy = ConcurrentHashMap<String, String>()
+        // Skynet: the language each question was heard in, for its answer.
+        val heardIn = ConcurrentHashMap<String, Locale>()
         // Questions typed or handwritten on the Display (ev341): no microphone, so no stream id for the phone's voice.
         val written: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
     }
@@ -1133,6 +1180,32 @@ class Assistant(
         val intent = m[23].asText().ifEmpty { nlu[1].asText() }
         val slots = m[26] as? Map<*, *> ?: nlu[4]
         say("Understood $intent, slots ${deep(slots)}")
+        // Skynet: the wearer speaks Bulgarian or English and the phone hears which, so no setting changes with it. An
+        // English question keeps the glasses' own words and understanding; a Bulgarian one is the phone's alone.
+        if (skynetHears() && !l.foreign && interaction !in l.partnerTurns) {
+            if (intent == "IN:START_LIVE_AI") {
+                doneWithoutModel(intent)
+                return
+            }
+            val mic = l.listening ?: interaction
+            val turnEars = l.earsOf[mic] ?: ears
+            val ended = micEnded
+            val followUp = m[11] in FOLLOW_UP_INVOCATIONS
+            val glasses = toolbox(l, m)
+            scope.launch {
+                if (!followUp && ended != null) withTimeoutOrNull(AUDIO_TAIL_MS) { ended.await() }
+                if (link !== l || interaction in l.closed) return@launch
+                val heard = hear(turnEars?.wav())
+                if (heard != null && heard.second.language != "en") {
+                    l.heardIn[interaction] = heard.second
+                    dispatch(l, interaction, heard.first, "", null, visual, body, glasses)
+                } else {
+                    heard?.let { l.heardIn[interaction] = it.second }
+                    if (!doneWithoutModel(intent)) dispatch(l, interaction, transcript.ifBlank { heard?.first.orEmpty() }, intent, slots, visual, body, glasses)
+                }
+            }
+            return
+        }
         if (wantAudio() && awaitingReply?.takeIf { System.currentTimeMillis() < it.until } == null) {
             if (intent == "IN:START_LIVE_AI" || (intent == "IN:WAKE_WORD" && interaction in l.closed)) {
                 doneWithoutModel(intent)
@@ -1432,6 +1505,8 @@ class Assistant(
     ) {
         if (!awaitPartnerWake(l, interaction)) return
         val started = System.currentTimeMillis()
+        // Skynet: the language the question was heard in, else the glasses'.
+        val speech = l.heardIn.remove(interaction) ?: spoken(l)
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
         if (audio != null) keepAudio(turn, audio)
         if (interaction in l.partnerTurns) {
@@ -1503,13 +1578,13 @@ class Assistant(
             val budget = (processingTimeoutS() ?: FACTORY_PROCESSING_S) * 1000 - DELIVERY_MS
             val left = (budget - (System.currentTimeMillis() - started)).coerceAtLeast(MIN_MODEL_MS)
             withTimeout(left) {
-                brain.answer(withoutCustomWake(transcript), spoken(l), pastOf(turn), image, note, glasses = glasses,
+                brain.answer(withoutCustomWake(transcript), speech, pastOf(turn), image, note, glasses = glasses,
                     canEnd = interaction !in l.partnerTurns, capturePhoto = capturePhoto, cameraAction = cameraForTurn,
                     audio = audio, fallbackQuestion = fallbackTranscript, byPhrase = byPhrase)
             }
         } catch (error: Exception) {
             problem = error.why()
-            Reply(fallback(spoken(l)))
+            Reply(fallback(speech))
         }
         val text = reply.text
         val diaryText = text.ifEmpty { reply.actions.asAnswer() }
@@ -2300,6 +2375,7 @@ class Assistant(
     private companion object {
         // What the glasses say when there is no model, and when the model fails, in each language the wearer can speak.
         val FALLBACKS = mapOf(
+            "bg" to ("Skynet е свързан, но още няма зададен модел. Добави API ключ в приложението." to "Съжалявам, не успях да получа отговор."),
             "en" to ("Visor is connected, but no AI model is set up yet. Add an API key in the app." to "Sorry, I couldn't get an answer."),
             "it" to ("Visor è collegato, ma non c'è ancora un modello. Aggiungi una chiave API nell'app." to "Scusa, non sono riuscito a ottenere una risposta."),
             "es" to ("Visor está conectado, pero aún no hay ningún modelo configurado. Añade una clave de API en la app." to "Lo siento, no he podido obtener una respuesta."),

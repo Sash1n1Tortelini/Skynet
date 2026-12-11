@@ -171,7 +171,7 @@ class Backups @Inject constructor(
             .put("answerWaitSeconds", a.answerWaitSeconds)
             // The speech service's and Live AI's keys stay out unless explicitly encrypted, like the model's.
             .put("tts", a.tts.name).put("ttsBaseUrl", a.ttsBaseUrl).put("ttsModel", a.ttsModel).put("ttsVoice", a.ttsVoice)
-            .put("ttsVoiceName", a.ttsVoiceName)
+            .put("ttsVoiceName", a.ttsVoiceName).put("skynetEars", a.skynetEars)
             .put("liveProvider", a.liveProvider?.name.orEmpty()).put("liveBaseUrl", a.liveBaseUrl)
             .put("liveModel", a.liveModel).put("liveVoice", a.liveVoice)
             .put("phraseBaseUrl", a.phraseBaseUrl).put("phraseModel", a.phraseModel)
@@ -394,6 +394,7 @@ class Backups @Inject constructor(
                     ttsModel = o.optString("ttsModel", it.ttsModel),
                     ttsVoice = o.optString("ttsVoice", it.ttsVoice),
                     ttsVoiceName = if (o.has("ttsVoice")) o.optString("ttsVoiceName", "") else it.ttsVoiceName,
+                    skynetEars = o.optBoolean("skynetEars", it.skynetEars),
                     phraseBaseUrl = o.optString("phraseBaseUrl", it.phraseBaseUrl),
                     phraseApiKey = if (encrypted && o.has("phraseApiKey")) o.optString("phraseApiKey", it.phraseApiKey) else it.phraseApiKey,
                     phraseModel = o.optString("phraseModel", it.phraseModel),

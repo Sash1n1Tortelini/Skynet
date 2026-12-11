@@ -84,6 +84,44 @@ object Speech {
         (listOfNotNull("Bulgarian".takeIf { "bg" in voice.languages }) + voice.traits.map { it.trim() }.filter { it.isNotEmpty() })
             .distinctBy { it.lowercase() }.joinToString(" · ")
 
+    // --- Hearing: ElevenLabs speech-to-text ---------------------------------------------------------------------
+
+    /** Speech-to-text models, best first; a refused one gives way to the next. */
+    val SCRIBE_MODELS = listOf("scribe_v3", "scribe_v2", "scribe_v1")
+
+    /** How long a question's transcription may take before the glasses' own words are used. */
+    const val HEAR_WAIT_MS = 4_000L
+
+    /** Skynet hears the questions itself while it is on and the speech service is ElevenLabs with a key. */
+    fun hears(enabled: Boolean, baseUrl: String, apiKey: String): Boolean = enabled && apiKey.isNotBlank() && isElevenLabs(baseUrl)
+
+    /** POST address for speech-to-text. */
+    fun elevenLabsHearUrl(baseUrl: String): String = "${baseUrl.trim().trimEnd('/')}/speech-to-text"
+
+    /** The language ElevenLabs detected ("bul", "eng", "bg"...), when it is one of [LANGUAGES]; else null. */
+    fun heardLanguage(detected: String?): String? = languageCode(detected)?.takeIf { it in LANGUAGES }
+
+    // Languages Bulgarian is taken for, written in Cyrillic as it is.
+    private val CYRILLIC_LANGUAGES = setOf("ru", "rus", "uk", "ukr", "mk", "mkd", "sr", "srp", "be", "bel")
+
+    /**
+     * Detected as neither Bulgarian nor English: the language to transcribe it again in. The words' script says it
+     * (Cyrillic is Bulgarian here, Latin English), else the detected language's own script.
+     */
+    fun retryLanguage(detected: String?, text: String): String =
+        language(text) ?: if (detected?.trim()?.lowercase() in CYRILLIC_LANGUAGES) "bg" else "en"
+
+    // Bulgarian ways of asking about what the wearer sees; the English ones are Visor's.
+    private val VISUAL_BG = listOf(
+        "виж", "виждаш", "виждам", "гледам", "погледни", "погледнете", "прочети", "прочетете", "какво пише",
+        "опиши", "опишете", "какво е това", "какво е онова", "какво е тук", "пред мен", "пред себе си", "снимай",
+        "снимка", "снимката", "преведи това", "колко струва това", "какво държа", "разпознай",
+    )
+    private val VISUAL_BG_RE = Regex("(?<!\\p{L})(" + VISUAL_BG.joinToString("|") { Regex.escape(it) } + ")(?!\\p{L})")
+
+    /** A Bulgarian question about what the wearer is looking at. */
+    fun soundsVisual(text: String): Boolean = VISUAL_BG_RE.containsMatchIn(text.lowercase())
+
     /** Whether [query] finds [voice] by name, id or detail. */
     fun voiceMatches(voice: Voice, query: String): Boolean {
         val needle = query.trim().lowercase()

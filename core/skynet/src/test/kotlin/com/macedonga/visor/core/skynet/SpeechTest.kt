@@ -130,6 +130,48 @@ class SpeechTest {
     }
 
     @Test
+    fun hearsOnlyWithElevenLabsAndAKey() {
+        assertTrue(Speech.hears(true, "https://api.elevenlabs.io/v1", "key"))
+        assertFalse(Speech.hears(false, "https://api.elevenlabs.io/v1", "key"))
+        assertFalse(Speech.hears(true, "https://api.elevenlabs.io/v1", " "))
+        assertFalse(Speech.hears(true, "https://api.openai.com/v1", "key"))
+        assertEquals("https://api.elevenlabs.io/v1/speech-to-text", Speech.elevenLabsHearUrl("https://api.elevenlabs.io/v1/"))
+    }
+
+    @Test
+    fun onlyBulgarianAndEnglishAreHeard() {
+        assertEquals("bg", Speech.heardLanguage("bul"))
+        assertEquals("bg", Speech.heardLanguage("bg"))
+        assertEquals("en", Speech.heardLanguage("eng"))
+        assertEquals("en", Speech.heardLanguage("en"))
+        assertNull(Speech.heardLanguage("rus"))
+        assertNull(Speech.heardLanguage("deu"))
+        assertNull(Speech.heardLanguage(null))
+    }
+
+    @Test
+    fun anythingElseIsHeardAgainAsBulgarianOrEnglish() {
+        // Bulgarian taken for Russian or Macedonian comes back in Cyrillic: Bulgarian.
+        assertEquals("bg", Speech.retryLanguage("rus", "Какво виждам пред себе си?"))
+        assertEquals("bg", Speech.retryLanguage("mkd", ""))
+        // English with an accent taken for German comes back in Latin letters: English.
+        assertEquals("en", Speech.retryLanguage("deu", "What am I looking at?"))
+        assertEquals("en", Speech.retryLanguage(null, ""))
+    }
+
+    @Test
+    fun bulgarianPhotoQuestions() {
+        assertTrue(Speech.soundsVisual("Хей, Мета, какво виждам?"))
+        assertTrue(Speech.soundsVisual("Прочети ми какво пише тук"))
+        assertTrue(Speech.soundsVisual("Какво е това пред мен?"))
+        assertTrue(Speech.soundsVisual("Опиши сцената"))
+        assertFalse(Speech.soundsVisual("Колко е часът?"))
+        // Whole words only, and no photo for an ordinary question.
+        assertFalse(Speech.soundsVisual("Каква е прогнозата за времето утре?"))
+        assertFalse(Speech.soundsVisual("What am I looking at?"))
+    }
+
+    @Test
     fun pcmIsLittleEndian() {
         val bytes = byteArrayOf(0x01, 0x00, 0xff.toByte(), 0x7f, 0x00, 0x80.toByte(), 0xff.toByte(), 0xff.toByte(), 0x42)
         assertArrayEquals(shortArrayOf(1, Short.MAX_VALUE, Short.MIN_VALUE, -1), Speech.pcm16le(bytes))

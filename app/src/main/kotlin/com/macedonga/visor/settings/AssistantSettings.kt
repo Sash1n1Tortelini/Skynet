@@ -490,6 +490,14 @@ fun AssistantSettingsScreen(open: (NavKey) -> Unit, model: AssistantViewModel = 
                             busy = ttsTrying,
                         )
                     } else null,
+                    // Skynet: no language to switch; it hears Bulgarian and English with the ElevenLabs key.
+                    if (config.tts == TtsPath.CLOUD && isElevenLabs(config.ttsBaseUrl)) row {
+                        ToggleRow(
+                            stringResource(R.string.skynet_ears), config.skynetEars,
+                            onChange = { on -> model.store.update { it.copy(skynetEars = on) } },
+                            sub = stringResource(R.string.skynet_ears_sub),
+                        )
+                    } else null,
                     if (config.provider.audio) row {
                         val refused = config.audioInput && "${config.provider.name} ${config.answerModel}" in noAudio
                         VisorToggleRow(model.toggles.byId("audio_input")!!, problem = if (refused) stringResource(R.string.ai_audio_unavailable) else null)
