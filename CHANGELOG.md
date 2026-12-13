@@ -9,6 +9,17 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-13
+
+### Fixed
+- Talk between you and other people is no longer answered. When the glasses woke by mistake and then dropped the
+  turn themselves as a false wake word, Skynet still transcribed what the microphone caught and answered it on the
+  glasses. Such a turn is now neither sent to speech-to-text nor answered nor kept. A turn the glasses drop for
+  other reasons, as they do Bulgarian questions, is still heard, but when its words are plainly people talking to
+  each other the model now stays silent and the turn is not kept in the diary.
+- A question speech-to-text made no words of is no longer saved to Download/Skynet. That was only for checking the
+  hearing in 1.2.1.
+
 ## [1.9.1] - 2026-12-13
 
 ### Fixed

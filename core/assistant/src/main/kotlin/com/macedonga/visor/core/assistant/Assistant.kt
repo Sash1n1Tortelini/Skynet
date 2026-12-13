@@ -277,7 +277,6 @@ class Assistant(
             return null
         }
         val words = withoutWakeWord(heard.text)
-        if (heard.text.isBlank()) keepForCheck(audio, ogg, ears?.rawStream())
         if (words.isBlank() || isWakeWordOnly(words)) {
             say("Skynet: heard no question in $ms ms")
             return null
@@ -285,26 +284,6 @@ class Assistant(
         val again = heard.detected?.let { " (taken first for $it, transcribed again)" }.orEmpty()
         say("Skynet: heard \"$words\" in ${heard.language}$again, $ms ms")
         return words to Locale.forLanguageTag(SkynetSpeech.localeTag(heard.language))
-    }
-
-    /**
-     * Skynet: a question speech-to-text made no words of, saved to Download/Skynet so it can be checked: the phone's
-     * decoding, the glasses' own Opus and the stream as it came. Each replaces the one before.
-     */
-    private fun keepForCheck(wav: ByteArray, ogg: ByteArray?, raw: ByteArray?) {
-        scope.launch(Dispatchers.IO) {
-            val files = listOfNotNull(
-                Triple("skynet-question.wav", "audio/wav", wav),
-                ogg?.let { Triple("skynet-question.ogg", "audio/ogg", it) },
-                raw?.let { Triple("skynet-microphone.bin", "application/octet-stream", it) },
-            )
-            val saved = files.mapNotNull { (name, mime, bytes) ->
-                runCatching { saveToDownloads(context, name, mime, bytes) }
-                    .onFailure { say("Skynet: could not save $name: ${it.message}") }
-                    .getOrNull()?.let { name }
-            }
-            if (saved.isNotEmpty()) say("Skynet: saved this question's recording to Download/Skynet to check: ${saved.joinToString(", ")}")
-        }
     }
 
     // The glasses' last language, kept so the speech model can be fetched at launch, before they connect.
@@ -435,6 +414,11 @@ class Assistant(
             // question is answered on the phone's media audio, which the glasses play while they are its headset. An
             // English one the glasses closed is theirs: a photo, the volume or nothing at all.
             if (interaction in l.closed) {
+                // The glasses' own check found no wake word: what the microphone caught was not meant for them.
+                if (interaction in l.falseWakes) {
+                    l.claimed.add(interaction)
+                    return@launch say("Skynet: the glasses closed this turn as a false wake word; its audio is not heard, kept or answered")
+                }
                 val dropped = turnEars.wav(minMs = UNCLAIMED_AUDIO_MS) ?: return@launch
                 if (!l.claimed.add(interaction)) return@launch
                 say("Skynet: the glasses closed this turn without a question; hearing its ${SkynetSpeech.wavMs(dropped.size) / 1000} s of audio")
@@ -612,6 +596,8 @@ class Assistant(
         val answered: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         // Interactions the glasses have closed: an answer that comes later would talk over the next one.
         val closed: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+        // Skynet: interactions the glasses closed as a false wake word: their audio is neither heard nor answered.
+        val falseWakes: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         // Interactions an answer path has claimed: no other path answers them.
         val claimed: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         // Questions asked with the wake word rather than as a follow-up: they continue a conversation only right after it.
@@ -1021,6 +1007,7 @@ class Assistant(
                 val fields = runCatching { Thrift.loads(event.body) }.getOrDefault(emptyMap())
                 fields[1].asText().takeIf { it.isNotEmpty() }?.let {
                     val interaction = l.partnerInteraction(it)
+                    if (fields[2] == REMOTE_FALSE_WAKE) l.falseWakes.add(interaction)
                     l.closed.add(interaction)
                     // A completed turn is closed, which with its answer lets the session take the next; a failed one ends it.
                     l.partnerSession(it)?.let { session ->
@@ -2514,7 +2501,7 @@ class Assistant(
         if (deep) say("Skynet: thinking longer on this one, up to ${budget / 1000} s")
         val reply = try {
             withTimeout(budget) {
-                brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE, deep = deep, talk = TalkTools(diary, interaction, ::say))
+                brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE + OVERHEARD_NOTE, deep = deep, talk = TalkTools(diary, interaction, ::say))
             }
         } catch (error: Exception) {
             problem = if (error is TimeoutCancellationException) "no answer in ${budget / 1000} s" else error.why()
@@ -2523,6 +2510,12 @@ class Assistant(
         }
         val modelMs = System.currentTimeMillis() - started
         if (problem.isEmpty()) say("The model answered in $modelMs ms")
+        // Skynet: talk between people that the glasses woke to by mistake is not answered, and not kept in the diary.
+        if (problem.isEmpty() && reply.actions.isEmpty() && OVERHEARD.matches(reply.text.trim())) {
+            diary.delete(setOf(interaction))
+            say("Skynet: that was not meant for the assistant; not answered, and not kept")
+            return
+        }
         update(interaction) {
             it.copy(answer = reply.text.ifEmpty { reply.actions.asAnswer() }, problem = problem, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions)
         }
@@ -2710,6 +2703,11 @@ class Assistant(
         const val ALOUD_BUDGET_MS = 25_000L
         // Skynet: "think harder": as long as the model may take before the wearer would rather ask again.
         const val DEEP_BUDGET_MS = 90_000L
+        // Skynet: a closed turn the glasses' own check found no wake word in; every real one closes with REMOTE_SUCCESS.
+        const val REMOTE_FALSE_WAKE = 16L
+        const val OVERHEARD_NOTE = " The glasses may have woken by mistake while the wearer talked with someone. If these " +
+            "words are plainly not meant for you, such as people talking to each other, answer only SKIP. When in doubt, answer."
+        val OVERHEARD = Regex("^\\W*SKIP\\W*$", RegexOption.IGNORE_CASE)
         const val ALOUD_NOTE = "The glasses could not take this question, so your answer plays on their speakers as Bluetooth " +
             "audio, with no photo. If it needs what the wearer sees, say in a few words that you cannot see it this time."
         const val PHOTO_MAX_BYTES = 20_000_000L
