@@ -42,9 +42,6 @@ interface Whereabouts {
 
     /** The newest fix while followed; null when there is none. */
     fun latest(): Position?
-
-    /** Offers Google Maps' walking route to [name] at [to], as a notification the wearer taps. Whether it was shown. */
-    fun showRoute(name: String, to: Geo.Point): Boolean
 }
 
 /** Skynet: a place Google knows. */
@@ -395,9 +392,9 @@ internal class MapsTools(private val walker: Walker) {
     val ready: Boolean get() = maps.ready
 
     fun prompt(): String = " With Google Maps you can say what is around the wearer with places_around, find what building " +
-        "they look at with identify_building, give the way somewhere with directions, guide them there on foot with " +
-        "start_walk, and offer the route in the Google Maps app with open_in_google_maps. Directions are relative to " +
-        "where the wearer walks when known, else by compass points." +
+        "they look at with identify_building, tell the way somewhere on foot with way_to, and guide them there with " +
+        "start_walk; directions puts the route in the phone's map app instead. Ways are relative to where the wearer " +
+        "walks when known, else by compass points." +
         (walker.now.value?.let { " A walk to ${it.place} is running: about ${it.metersLeft} m left" +
             (if (it.next.isNotBlank()) "; the next step: ${it.next}" else "") + ". stop_walk ends it." }).orEmpty()
 
@@ -432,11 +429,6 @@ internal class MapsTools(private val walker: Walker) {
             schema("to" to text("The place, as the wearer named it, or an address."), required = listOf("to")),
         ),
         Triple(STOP_WALK, "Stop the walking guidance.", schema()),
-        Triple(
-            OPEN_MAPS,
-            "Put Google Maps' walking route to a place on the phone, as a notification the wearer taps.",
-            schema("to" to text("The place, as the wearer named it, or an address."), required = listOf("to")),
-        ),
     )
 
     /** Runs [name] when it is a maps tool, in [language] ("bg" or "en"); [slow] gives the answer more time. Null for another tool. */
@@ -454,8 +446,7 @@ internal class MapsTools(private val walker: Walker) {
                     slow()
                     walk(input.optString("to").trim(), language)
                 }
-                STOP_WALK -> MapsOutcome(ToolResult(if (walker.stop()) "the walk is stopped" else "no walk was running", false))
-                else -> open(input.optString("to").trim(), language)
+                else -> MapsOutcome(ToolResult(if (walker.stop()) "the walk is stopped" else "no walk was running", false))
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -515,22 +506,6 @@ internal class MapsTools(private val walker: Walker) {
         )
     }
 
-    private suspend fun open(to: String, language: String): MapsOutcome {
-        if (to.isEmpty()) return MapsOutcome(ToolResult("no place named; ask the wearer where to", true))
-        val near = where.position().getOrNull()?.point
-        val place = maps.search(to, near, language, nearest = false).firstOrNull()
-            ?: return MapsOutcome(ToolResult("Google Maps found no place called $to. Ask the wearer where they mean.", false))
-        val shown = where.showRoute(place.name, place.at)
-        return MapsOutcome(
-            ToolResult(
-                if (shown) "The route to ${describe(place)} is in a notification on the phone; tapping it opens Google Maps."
-                else "The notification could not be shown: notifications for Skynet are off on the phone.",
-                !shown,
-            ),
-            ToolAction("Maps", "Route · ${place.name}", shown, kind = OPEN_MAPS, subject = place.name),
-        )
-    }
-
     /** One line per place: its name and kind, how far and which way, its address. */
     private fun lines(found: List<MapPlace>, p: Position, language: String): String = found.joinToString("; ") { place ->
         describe(place) + ", " + away(place.at, p, language)
@@ -549,11 +524,11 @@ internal class MapsTools(private val walker: Walker) {
     companion object {
         const val PLACES_AROUND = "places_around"
         const val IDENTIFY = "identify_building"
-        const val DIRECTIONS = "directions"
+        // Not "directions": the phone's own tool of that name opens the route in the map app.
+        const val DIRECTIONS = "way_to"
         const val START_WALK = "start_walk"
         const val STOP_WALK = "stop_walk"
-        const val OPEN_MAPS = "open_in_google_maps"
-        private val NAMES = setOf(PLACES_AROUND, IDENTIFY, DIRECTIONS, START_WALK, STOP_WALK, OPEN_MAPS)
+        val NAMES = setOf(PLACES_AROUND, IDENTIFY, DIRECTIONS, START_WALK, STOP_WALK)
         private const val AROUND_M = 150
         private const val IDENTIFY_M = 80
         private const val MAX_STEPS = 6

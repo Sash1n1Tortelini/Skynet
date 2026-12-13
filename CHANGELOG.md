@@ -9,6 +9,14 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-13
+
+### Fixed
+- With a Google Maps key set, Claude refused every question ("Tool names must be unique"): the new way-on-foot
+  tool had the same name as the phone's "directions", which opens the route in the map app. It is now called
+  way_to, the second Google Maps hand-off is gone (directions already does it), and a tool name that comes twice is
+  now sent only once, so this cannot stop the answers again.
+
 ## [1.9.0] - 2026-12-11
 
 Maps: what is around you, which building you are looking at, the way somewhere, and walking guidance that looks

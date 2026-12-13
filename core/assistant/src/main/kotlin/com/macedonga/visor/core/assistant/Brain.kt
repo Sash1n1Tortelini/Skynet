@@ -533,6 +533,7 @@ class Brain(
     private fun cameraTools(c: AssistantConfig) = CameraAction.entries.filter { c.vision || it == CameraAction.STOP_RECORDING }
 
     /** Every tool [turn] offers the model, as name, help and input schema, in the order it sees them. */
+    // Skynet: a name given twice makes Claude refuse every question ("Tool names must be unique"); only its first stays.
     private fun specs(c: AssistantConfig, turn: Turn): List<Triple<String, String, JSONObject>> = if (turn.bare) emptyList() else buildList {
         add(Triple("remember", REMEMBER_HELP, schema("fact", FACT_HELP)))
         add(Triple("forget", FORGET_HELP, schema("id", "The fact's id.")))
@@ -554,7 +555,7 @@ class Brain(
             turn.appNames[name] = app
             add(Triple(name, app.help, app.schema))
         }
-    }
+    }.distinctBy { it.first }
 
     private suspend fun claude(
         c: AssistantConfig, model: String, system: String, past: List<Exchange>, question: String, image: ByteArray?,
