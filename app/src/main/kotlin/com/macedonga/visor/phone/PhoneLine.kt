@@ -164,10 +164,8 @@ class PhoneLine @Inject constructor(
     override suspend fun location(): HandsetDone {
         val fix = here().getOrElse { return HandsetDone(it.message.orEmpty(), failed = true) }
         val place = geocoded(fix)?.let(::addressOf)
-        val minutes = (System.currentTimeMillis() - fix.time) / 60_000
-        val where = "%.5f, %.5f, within %d m".format(Locale.ROOT, fix.latitude, fix.longitude, fix.accuracy.toInt()) +
-            if (minutes > 0) ", $minutes min ago" else ""
-        return HandsetDone(if (place != null) "$place ($where)." else "No address is known for it ($where).")
+        val where = "%.5f, %.5f, within %d m".format(Locale.ROOT, fix.latitude, fix.longitude, fix.accuracy.toInt())
+        return HandsetDone((if (place != null) "$place ($where)." else "No address is known for it ($where).") + Geo.aged(fix.time, System.currentTimeMillis()))
     }
 
     override suspend fun weather(place: String, days: Int): HandsetDone = withContext(Dispatchers.IO) {
@@ -210,8 +208,13 @@ class PhoneLine @Inject constructor(
             return Result.failure(IllegalStateException("Visor may not use the phone's location. Tell the wearer to allow Location in Visor, Settings > Phone access."))
         }
         if (!position.enabled()) return Result.failure(IllegalStateException("Location is off on the phone; the wearer turns it on in the phone's quick settings."))
+        // Skynet: a position is taken for this question alone. Only when the phone gives none is its own last one
+        // used, and then the answer says how old that is.
+        val taken = position.fixNow(FIX_MS)
         val now = System.currentTimeMillis()
-        val fix = position.freshFix(FIX_MS) ?: position.fix()?.takeIf { now - it.time < STALE_MS }
+        if (taken != null) log.add("Phone: took a position for this question, within ${taken.accuracy.toInt()} m")
+        val fix = taken ?: position.fix()?.takeIf { now - it.time < STALE_MS }
+            ?.also { log.add("Phone: no position in ${FIX_MS / 1000} s; using the phone's own last one, from ${(now - it.time) / 60_000} min ago") }
             ?: return Result.failure(
                 IllegalStateException(
                     "The phone could not tell where it is just now." + if (!context.allows(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {

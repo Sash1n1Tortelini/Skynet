@@ -9,6 +9,20 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.9.3] - 2026-12-14
+
+### Fixed
+- The phone no longer keeps a record of places unless you turn that on. Visor's "Note where photos were taken"
+  had no switch of its own: it ran as soon as the app had the location permission, which maps ask for since
+  1.9.0. From then on the phone's position was noted every time the glasses took a photo or video, the photo
+  behind each question included. It now has its own switch, in Settings > Photos and import, off until you turn it
+  on. While it is off nothing is noted, and the places noted so far are deleted when this version first runs. The
+  list never left the phone.
+- A question about where you are takes its position then, at the phone's best accuracy, in one request that ends
+  with its answer. When the phone gives none within 8 seconds its own last known position is still used, up to 15
+  minutes old, but the answer now says that it is not current and how old it is, for places around you and the
+  way somewhere as well. The event log says which of the two answered.
+
 ## [1.9.2] - 2026-12-13
 
 ### Fixed

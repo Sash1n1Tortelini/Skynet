@@ -6,6 +6,7 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.os.CancellationSignal
 import android.os.Looper
 import com.macedonga.visor.ui.allows
@@ -91,6 +92,28 @@ class PhonePosition @Inject constructor(@ApplicationContext private val context:
                 val cancel = CancellationSignal()
                 cont.invokeOnCancellation { cancel.cancel() }
                 manager.getCurrentLocation(provider(manager), cancel, context.mainExecutor) { fix -> cont.resume(fix) }
+            }
+        }
+    }
+
+    /**
+     * Skynet: a fix taken now at the phone's best accuracy, for a question about where the wearer is. One request,
+     * over with its answer or after [timeoutMs]: no updates go on after it, and nothing of it is kept.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun fixNow(timeoutMs: Long): Location? {
+        if (manager == null || !granted()) return null
+        val request = LocationRequest.Builder(0L)
+            .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+            .setDurationMillis(timeoutMs)
+            .build()
+        return withTimeoutOrNull(timeoutMs + 500L) {
+            suspendCancellableCoroutine<Location?> { cont ->
+                val cancel = CancellationSignal()
+                cont.invokeOnCancellation { cancel.cancel() }
+                runCatching {
+                    manager.getCurrentLocation(provider(manager), request, cancel, context.mainExecutor) { fix -> if (cont.isActive) cont.resume(fix) }
+                }.onFailure { if (cont.isActive) cont.resume(null) }
             }
         }
     }

@@ -37,13 +37,46 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Whether the phone may say where it is, now and from the background, where the glasses' captures happen. */
-fun placesAllowed(context: Context): Boolean =
+/**
+ * Skynet: the wearer's own choice to note where photos were taken, off until they make it. The location permission
+ * alone does not turn it on: maps ask for the same permission, and must not start a record of places.
+ */
+object PlacesChoice {
+    private const val PREFS = "places"
+    private const val ON = "on"
+
+    @Volatile
+    private var forget: (() -> Unit)? = null
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun on(context: Context): Boolean = prefs(context).getBoolean(ON, false)
+
+    /** Turned off, the places noted so far are forgotten at once. */
+    fun set(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(ON, on).apply()
+        if (!on) forget?.invoke()
+    }
+
+    /** What forgets the places when the choice is turned off. */
+    fun whenOff(forget: () -> Unit) {
+        this.forget = forget
+    }
+}
+
+/** Whether places are noted: the wearer chose it, and the phone may say where it is, now and from the background. */
+fun placesAllowed(context: Context): Boolean = PlacesChoice.on(context) &&
     context.allows(Manifest.permission.ACCESS_FINE_LOCATION) && context.allows(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 
-/** Whether places are allowed, and the ask: location first, then background; refused for good, Visor's page in Android's settings. */
+/** Whether places are noted, [allow] to turn them on and [stop] to turn them off and forget them. */
+class PlacesAsk(val allowed: Boolean, val allow: () -> Unit, val stop: () -> Unit) {
+    operator fun component1() = allowed
+    operator fun component2() = allow
+}
+
+/** Whether places are noted, and the ask: the choice, then location, then background; refused for good, Visor's page in Android's settings. */
 @Composable
-fun rememberPlacesAsk(): Pair<Boolean, () -> Unit> {
+fun rememberPlacesAsk(): PlacesAsk {
     val context = LocalContext.current
     val activity = LocalActivity.current
     var allowed by rememberOnResume { placesAllowed(context) }
@@ -58,17 +91,32 @@ fun rememberPlacesAsk(): Pair<Boolean, () -> Unit> {
         if (!allowed && context.allows(Manifest.permission.ACCESS_FINE_LOCATION)) askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         else if (answers.values.none { it } && refusedForGood(answers.keys)) openAppPage(context)
     }
-    return allowed to {
-        if (context.allows(Manifest.permission.ACCESS_FINE_LOCATION)) askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        else askFine.launch(Need.LOCATION.ask(context))
-    }
+    return PlacesAsk(
+        allowed,
+        allow = {
+            PlacesChoice.set(context, true)
+            allowed = placesAllowed(context)
+            if (!allowed) {
+                if (context.allows(Manifest.permission.ACCESS_FINE_LOCATION)) askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                else askFine.launch(Need.LOCATION.ask(context))
+            }
+        },
+        stop = {
+            PlacesChoice.set(context, false)
+            allowed = false
+        },
+    )
 }
 
-/** Logs the phone's position each time the glasses start a capture. */
+/** Logs the phone's position each time the glasses start a capture, once the wearer chose that. */
 fun notePlaces(context: Context, scope: CoroutineScope, connection: GlassesConnection, log: PlaceLog) {
+    // Skynet: without the wearer's choice nothing is noted, and what was noted before that choice existed is forgotten.
+    if (!PlacesChoice.on(context)) log.clear()
+    PlacesChoice.whenOff { log.clear() }
     scope.launch {
         connection.state.map { it.device?.camera }.distinctUntilChanged().collect { camera ->
             if (camera != CAMERA_PHOTO_STARTED && camera != CAMERA_VIDEO_STARTED) return@collect
+            if (!PlacesChoice.on(context)) return@collect
             val at = System.currentTimeMillis()
             here(context)?.let { log.record(Place(at, it.latitude, it.longitude, it.accuracy)) }
         }

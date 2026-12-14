@@ -132,6 +132,19 @@ object Geo {
     /** Whether [a] and [b] point away from each other by more than [degrees]. */
     fun opposed(a: Double, b: Double, degrees: Double = 120.0): Boolean = abs(turn(a, b)) > degrees
 
+    /**
+     * What the model is told about a position taken at [at] when it is not from [now]: the phone's own last one, which
+     * the answer must not pass off as where the wearer stands. Empty for one under [CURRENT_MS] old.
+     */
+    fun aged(at: Long, now: Long): String {
+        val minutes = (now - at) / 60_000
+        return if (now - at < CURRENT_MS) "" else " The phone could not take a position just now: this is its own last one, " +
+            "from $minutes min ago, and the wearer may have moved since. Say so in a few words."
+    }
+
+    /** A position this fresh is where the wearer is. */
+    const val CURRENT_MS = 2 * 60_000L
+
     private fun rad(d: Double) = d * PI / 180
     private fun deg(r: Double) = r * 180 / PI
 

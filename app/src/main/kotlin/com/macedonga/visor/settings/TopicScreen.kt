@@ -1,19 +1,14 @@
 package com.macedonga.visor.settings
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
@@ -21,13 +16,11 @@ import com.macedonga.visor.NotifyAppsKey
 import com.macedonga.visor.R
 import com.macedonga.visor.core.media.Albums
 import com.macedonga.visor.core.media.wifiIsOn
-import com.macedonga.visor.core.design.Visor
 import com.macedonga.visor.core.settings.offeredOn
 import com.macedonga.visor.features.featureSection
 import com.macedonga.visor.gallery.AutoImport
 import com.macedonga.visor.gallery.rememberPlacesAsk
 import com.macedonga.visor.gallery.title
-import com.macedonga.visor.ui.VisorIcons
 
 /** One topic: Visor's own part of it first where it has one, then the glasses' settings by section. */
 @Composable
@@ -79,7 +72,7 @@ fun TopicScreen(name: String, open: (NavKey) -> Unit, model: SettingsViewModel =
 private fun PhotosPart(model: SettingsViewModel) {
     val context = LocalContext.current
     val mode by model.importChoice.mode.collectAsStateWithLifecycle()
-    val (places, askPlaces) = rememberPlacesAsk()
+    val placesAsk = rememberPlacesAsk()
     val wifi by rememberOnResume { wifiIsOn(context) }
     var renaming by remember { mutableStateOf<Album?>(null) }
     val photosAlbum by model.albums.photos.collectAsStateWithLifecycle()
@@ -100,14 +93,13 @@ private fun PhotosPart(model: SettingsViewModel) {
             if (together) null else row { ValueRow(albumTitle(Album.VIDEOS, together), videosAlbum, onClick = { renaming = Album.VIDEOS }, busy = moving > 0) },
         )
         SectionLabel(stringResource(R.string.section_places))
+        // Skynet: a switch of its own, so that allowing location for maps does not start a record of places.
         Rows({
-            RowFrame(stringResource(R.string.places_title), onClick = null) {
-                if (places) {
-                    Icon(VisorIcons.Check, stringResource(R.string.access_allowed), Modifier.padding(start = 12.dp).size(20.dp), tint = Visor.colors.textSecondary)
-                } else {
-                    ActionPill(stringResource(R.string.allow), askPlaces, modifier = Modifier.padding(start = 12.dp))
-                }
-            }
+            ToggleRow(
+                stringResource(R.string.places_title), placesAsk.allowed,
+                { on -> if (on) placesAsk.allow() else placesAsk.stop() },
+                sub = stringResource(R.string.skynet_places_sub),
+            )
         })
         renaming?.let { album ->
             TextSheet(

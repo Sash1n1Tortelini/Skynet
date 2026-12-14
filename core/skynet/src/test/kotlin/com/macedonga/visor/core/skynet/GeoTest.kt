@@ -16,6 +16,20 @@ class GeoTest {
         assertEquals(180.0, Geo.bearing(Point(42.70, 23.32), Point(42.69, 23.32)), 0.01)
     }
 
+    @Test fun aCurrentPositionNeedsNoWord() {
+        assertEquals("", Geo.aged(1_000_000L, 1_000_000L))
+        assertEquals("", Geo.aged(1_000_000L, 1_000_000L + 119_000L))
+        // A clock that ran back is not an old position.
+        assertEquals("", Geo.aged(1_000_000L, 990_000L))
+    }
+
+    @Test fun anOldPositionSaysHowOld() {
+        val note = Geo.aged(1_000_000L, 1_000_000L + 7 * 60_000L + 30_000L)
+        assertTrue(note.contains("from 7 min ago"))
+        assertTrue(note.contains("could not take a position just now"))
+        assertTrue(Geo.aged(0L, Geo.CURRENT_MS).contains("from 2 min ago"))
+    }
+
     @Test fun turns() {
         assertEquals(20.0, Geo.turn(350.0, 10.0), 1e-9)
         assertEquals(-20.0, Geo.turn(10.0, 350.0), 1e-9)

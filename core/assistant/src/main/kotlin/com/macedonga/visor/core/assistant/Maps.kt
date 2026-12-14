@@ -461,8 +461,8 @@ internal class MapsTools(private val walker: Walker) {
         val p = here()
         val found = if (what.isEmpty()) maps.nearby(p.point, radius.takeIf { it > 0 } ?: AROUND_M, language)
         else maps.search(what, p.point, language, nearest = true)
-        if (found.isEmpty()) return MapsOutcome(ToolResult(if (what.isEmpty()) "Google Maps knows no places right here." else "Google Maps found no $what near the wearer.", false))
-        return MapsOutcome(ToolResult(lines(found, p, language), false))
+        if (found.isEmpty()) return MapsOutcome(ToolResult((if (what.isEmpty()) "Google Maps knows no places right here." else "Google Maps found no $what near the wearer.") + aged(p), false))
+        return MapsOutcome(ToolResult(lines(found, p, language) + "." + aged(p), false))
     }
 
     private suspend fun identify(language: String, slow: () -> Unit): MapsOutcome {
@@ -474,7 +474,7 @@ internal class MapsTools(private val walker: Walker) {
         val places = if (found.isEmpty()) "Google Maps knows no places within $IDENTIFY_M m." else "Places within $IDENTIFY_M m: " + lines(found, p, language)
         val text = places + if (picture != null) " Street View from here, facing north, east, south and west, left to right, is attached; " +
             "compare it and the places with the glasses photo." else " Street View has no pictures here."
-        return MapsOutcome(ToolResult(text, false), picture = picture, pictureNote = "Street View from the wearer's spot, facing north, east, south and west, left to right.")
+        return MapsOutcome(ToolResult(text + aged(p), false), picture = picture, pictureNote = "Street View from the wearer's spot, facing north, east, south and west, left to right.")
     }
 
     private suspend fun directions(to: String, language: String): MapsOutcome {
@@ -483,11 +483,11 @@ internal class MapsTools(private val walker: Walker) {
         val place = maps.search(to, p.point, language, nearest = false).firstOrNull()
             ?: return MapsOutcome(ToolResult("Google Maps found no place called $to. Ask the wearer where they mean.", false))
         val route = maps.route(p.point, place.at, language)
-            ?: return MapsOutcome(ToolResult("${describe(place)}: ${away(place.at, p, language)}. Google Maps has no walking route there.", false))
+            ?: return MapsOutcome(ToolResult("${describe(place)}: ${away(place.at, p, language)}. Google Maps has no walking route there." + aged(p), false))
         val steps = route.steps.take(MAX_STEPS).mapIndexed { i, s -> "${i + 1}. ${s.instruction.ifEmpty { "continue" }} (${s.meters} m)" }
         return MapsOutcome(ToolResult(
             "${describe(place)}: ${away(place.at, p, language)}. On foot ${route.meters} m, about ${(route.seconds + 59) / 60} min. Steps: " +
-                steps.joinToString("; ") + if (route.steps.size > MAX_STEPS) "; and ${route.steps.size - MAX_STEPS} more." else ".",
+                steps.joinToString("; ") + (if (route.steps.size > MAX_STEPS) "; and ${route.steps.size - MAX_STEPS} more." else ".") + aged(p),
             false,
         ))
     }
@@ -505,6 +505,9 @@ internal class MapsTools(private val walker: Walker) {
             ToolAction("Maps", "Walk · ${place.name}", true, kind = START_WALK, subject = place.name),
         )
     }
+
+    /** What the answer must say when [p] is the phone's last position rather than one taken now. */
+    private fun aged(p: Position): String = Geo.aged(p.at, System.currentTimeMillis())
 
     /** One line per place: its name and kind, how far and which way, its address. */
     private fun lines(found: List<MapPlace>, p: Position, language: String): String = found.joinToString("; ") { place ->

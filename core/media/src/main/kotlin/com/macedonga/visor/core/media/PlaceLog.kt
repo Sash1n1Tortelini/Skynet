@@ -24,6 +24,13 @@ class PlaceLog(context: Context) {
         file.writeText(array.toString())
     }
 
+    /** Skynet: forgets every place noted. */
+    @Synchronized
+    fun clear() {
+        places = emptyList()
+        file.delete()
+    }
+
     /** The note nearest [at], if one was taken within [WINDOW_MS] of it. */
     @Synchronized
     fun near(at: Long): Place? = places.minByOrNull { abs(it.at - at) }?.takeIf { abs(it.at - at) <= WINDOW_MS }
