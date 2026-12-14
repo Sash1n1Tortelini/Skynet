@@ -9,6 +9,17 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-14
+
+### Fixed
+- An answer played over Bluetooth is no longer said over a later question. When the glasses close a question
+  without answering it (most Bulgarian ones, and a "think harder" one that took too long), Skynet answers it over
+  the phone's media audio some seconds later; if you had asked something else with "Hey Meta" by then, the old
+  answer was spoken on top of the new one. It now stays in the app instead. A wake word the glasses then close as
+  a false one does not count: the answer waits for their verdict, about five seconds, and is spoken after it. The
+  listening the glasses open by themselves after an answer, and a message they read out, do not count either.
+  Found in the log of 14 December; not yet tried on the glasses.
+
 ## [1.10.0] - 2026-12-14
 
 ### Added

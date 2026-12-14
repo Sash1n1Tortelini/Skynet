@@ -641,6 +641,8 @@ class Assistant(
         val noPhotoWhy = ConcurrentHashMap<String, String>()
         // Skynet: when the glasses last played one of their own spoken notices: after a shutter, their way of refusing.
         @Volatile var spokenNoticeAt = 0L
+        // Skynet: the newest turn the wearer started, so an answer over Bluetooth is not said over a later question's.
+        @Volatile var newestAsk = ""
         // Skynet: the language each question was heard in, for its answer.
         val heardIn = ConcurrentHashMap<String, Locale>()
         // Skynet: when each question heard by speech-to-text was asked, so the time spent hearing it comes out of
@@ -1066,6 +1068,8 @@ class Assistant(
         // Use case 7 opens a session ("SCI", English): there the glasses never speak text from the phone.
         l.sessionTurn = fields[5] == SESSION_USE_CASE
         val id = fields[1].asText()
+        // Skynet: a wake word or a touch is the wearer asking; the listening after an answer and a message read out are not.
+        if (id.isNotEmpty() && fields[3] !in FOLLOW_UP_INVOCATIONS && fields[3] != OWN_INVOCATION) l.newestAsk = id
         fields[41]?.let { l.onFrameKillswitch[id] = it }
         // On a voice's session turns the glasses never speak the phone's text, so the phone speaks; a plain turn undoes it.
         fields[4].asText().takeIf { it.isNotEmpty() && !it.startsWith("3p_") }?.let { voice ->
@@ -1626,6 +1630,7 @@ class Assistant(
     ) {
         if (!awaitPartnerWake(l, interaction)) return
         val started = System.currentTimeMillis()
+        val askThen = l.newestAsk
         // Skynet: the language the question was heard in, else the glasses'.
         val speech = l.heardIn.remove(interaction) ?: spoken(l)
         if (turn == interaction) record(TurnRecord(interaction, started, transcript))
@@ -1753,7 +1758,7 @@ class Assistant(
             val done = text.isEmpty() && problem.isEmpty() && reply.actions.isNotEmpty() && reply.actions.all { it.ok }
             update(turn) { it.copy(question = shownQuestion.ifEmpty { it.question }, answer = diaryText, problem = if (done || aloud) "" else ANSWER_TOO_LATE, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions) }
             setPhase(l, AssistantPhase.LISTENING)
-            if (aloud && !speakOverMedia(text, speech)) update(turn) { it.copy(problem = ANSWER_TOO_LATE) }
+            if (aloud && (askedSince(l, askThen) || !speakOverMedia(text, speech))) update(turn) { it.copy(problem = ANSWER_TOO_LATE) }
             return
         }
         update(turn) { it.copy(question = shownQuestion.ifEmpty { it.question }, answer = diaryText, problem = problem, modelMs = modelMs, remembered = reply.remembered, actions = reply.actions) }
@@ -2518,6 +2523,8 @@ class Assistant(
      */
     private suspend fun answerAloud(interaction: String, question: String, locale: Locale) {
         val started = System.currentTimeMillis()
+        val asker = link
+        val askThen = asker?.newestAsk.orEmpty()
         record(TurnRecord(interaction, started, question))
         say("Skynet: answering \"$question\" on the phone's media audio, as the glasses closed it")
         var problem = ""
@@ -2552,7 +2559,34 @@ class Assistant(
         }
         val text = reply.text.trim()
         if (text.isEmpty()) return
+        if (askedSince(asker, askThen)) {
+            update(interaction) { it.copy(problem = ANSWER_TOO_LATE) }
+            return
+        }
         speakOverMedia(text, locale)
+    }
+
+    /**
+     * Skynet: whether the wearer has asked again since [askThen], the newest ask when this answer's question was taken
+     * up. Said over Bluetooth now, the answer would talk over that question or its answer, so it stays in the app. A
+     * wake word the glasses close as a false one is not an ask: one still open is waited for, since the glasses take
+     * some five seconds to decide.
+     */
+    private suspend fun askedSince(l: Link?, askThen: String): Boolean {
+        l ?: return false
+        var seen = askThen
+        repeat(FALSE_WAKES_WAITED) {
+            val ask = l.newestAsk
+            if (ask.isEmpty() || ask == seen) return false
+            val turn = l.partnerInteraction(ask)
+            withTimeoutOrNull(FALSE_WAKE_WAIT_MS) { while (turn !in l.closed) delay(CLOSED_POLL_MS) }
+            if (turn !in l.falseWakes) {
+                say("Skynet: another question came before this answer was ready; it is not said over that one, and is in the app")
+                return true
+            }
+            seen = ask
+        }
+        return false
     }
 
     /**
@@ -2731,6 +2765,11 @@ class Assistant(
         // svc15's statuses for a channel its restarted assistant closed.
         val CHANNEL_GONE = setOf(0xc002, 0xc010)
         const val QUESTION_GRACE_MS = 3_000L
+        // Skynet: the glasses close a false wake word some five seconds after it; an answer waits this long to know.
+        const val FALSE_WAKE_WAIT_MS = 6_000L
+        const val FALSE_WAKES_WAITED = 3
+        // Skynet: a turn the glasses start themselves, as they do to read a message out.
+        const val OWN_INVOCATION = 4L
         const val CLOSED_POLL_MS = 100L
         const val AUDIO_TAIL_MS = 400L
         const val UNCLAIMED_AUDIO_MS = 900L
