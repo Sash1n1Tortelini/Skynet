@@ -13,6 +13,7 @@ import com.macedonga.visor.core.media.LivePhase
 import com.macedonga.visor.core.media.LiveStream
 import com.macedonga.visor.core.media.MediaImport
 import com.macedonga.visor.core.session.LinkState
+import com.macedonga.visor.core.skynet.NoPhoto
 import com.macedonga.visor.core.skynet.Photo
 import com.macedonga.visor.outside.ROBUSTA
 import javax.inject.Inject
@@ -84,7 +85,7 @@ class AssistantCamera @Inject constructor(
                 media.previewOf(questionPhoto(knownCaptures).first(), Photo.PREVIEW_MS)
             }
             try {
-                if (!shutter.photo()) error("the glasses did not take the photo")
+                if (!shutter.photo()) throw NoPhoto(condition())
                 // Only for the model to look at: once its preview is here (or the question gave up on it), off the glasses
                 // and kept out of every import, whatever happens to the answer.
                 cleanup.launch {
@@ -119,6 +120,19 @@ class AssistantCamera @Inject constructor(
         }
     }
 
+    /** Skynet: what the glasses say of themselves now, for the reason of a photo they did not take. */
+    private fun condition(): Photo.Condition {
+        val device = connection.state.value.device
+        return Photo.Condition(
+            batteryPercent = device?.battery?.percent?.toInt(),
+            charging = device?.battery?.charging,
+            worn = device?.worn,
+            captureLightOk = device?.led?.privacyLedOk,
+            tooHot = device?.thermal?.let { it.throttling || it.health in TOO_HOT },
+            freeMb = device?.storage?.freeMb,
+        )
+    }
+
     // Outlives the question, so the photo is deleted even when the answer has moved on.
     private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -144,5 +158,10 @@ class AssistantCamera @Inject constructor(
             check(state.device?.camera != null) { "the glasses have not said whether they are recording" }
             shutter.stop()
         }
+    }
+
+    private companion object {
+        // The glasses' thermal health from which they stop what heats them.
+        val TOO_HOT = setOf("SEVERE", "CRITICAL", "SHUTDOWN")
     }
 }

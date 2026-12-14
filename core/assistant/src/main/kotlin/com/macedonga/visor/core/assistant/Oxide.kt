@@ -71,6 +71,9 @@ internal const val EV_REMOTE_INTERACTION_COMPLETE = 360
 internal const val EV_TTS_START_INFO = 388
 internal const val EV_TTS_END_INFO = 389
 internal const val EV_KEEP_AIR_SESSION_ALIVE = 392
+// Skynet: not in the table. Seen on Gen 1 as the glasses start to play something, {1 its id}: an answer's id, or the
+// name of one of their own spoken notices ("voicenotif_92281129").
+internal const val EV_SOUND_PLAYING = 416
 // ExternalTranscriptionRequest {1 interactionId, 2 transcription, 3 deviceContext, 4 handwriting}: words typed or written.
 internal const val EV_EXTERNAL_TRANSCRIPTION_REQUEST = 341
 // CarbonCrossSurfaceMessage: the glasses' tool registry sync, sent at connect while their developer mode is on.

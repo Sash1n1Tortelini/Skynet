@@ -30,6 +30,7 @@ import com.macedonga.visor.R
 import com.macedonga.visor.core.assistant.HandsetDone
 import com.macedonga.visor.core.assistant.Position
 import com.macedonga.visor.core.assistant.Whereabouts
+import com.macedonga.visor.core.skynet.ChatApp
 import com.macedonga.visor.core.skynet.Geo
 import com.macedonga.visor.log.EventLog
 import com.macedonga.visor.ui.allows
@@ -62,6 +63,7 @@ class PhoneLine @Inject constructor(
     private val log: EventLog,
     private val confirm: DisplayConfirm,
     private val cards: DisplayCards,
+    private val chats: ChatLauncher,
 ) : Handset, Whereabouts {
 
     // Skynet: the phone's position for maps and walks.
@@ -98,6 +100,53 @@ class PhoneLine @Inject constructor(
         log.add("Phone: ${if (why == null) "calling" else "could not call"} ${number.label}${if (whatsApp) " on WhatsApp" else ""}${why?.let { ": $it" }.orEmpty()}")
         if (why != null) HandsetDone("The call to ${number.label} did not start: $why.", failed = true, subject = number.name)
         else HandsetDone("Calling ${number.label}${if (whatsApp) " on WhatsApp" else ""}. Say only that, in a few words.", subject = number.name)
+    }
+
+    // Skynet: a call in a chat app. The app places it, so this needs no call permission; the phone must let Visor open
+    // the app, which it does for the glasses' companion.
+    override suspend fun callIn(who: String, kind: String, app: ChatApp): HandsetDone = withContext(Dispatchers.IO) {
+        if (inCall()) return@withContext HandsetDone("A call is already under way on the phone.", failed = true)
+        val person = when (val found = contacts.person(who)) {
+            is Who.Not -> return@withContext HandsetDone(found.text, failed = !found.ask, asked = found.ask)
+            is Who.One -> found
+        }
+        // The number said, or the one of that kind: the app's entry for it is the one opened when it has several.
+        val number = person.numbers.firstOrNull { kind.isNotEmpty() && it.kind.equals(kind, ignoreCase = true) } ?: person.numbers.first()
+        confirm.ask(context.getString(R.string.confirm_call_title, person.name), app.label,
+            context.getString(R.string.confirm_call), person.name)?.let { return@withContext it }
+        val why = chats.call(app, person.contact, number.number)
+        log.add("Phone: ${if (why == null) "asked ${app.label} to call" else "could not call"} ${person.name}${if (why == null) "" else " on ${app.label}: $why"}")
+        if (why != null) HandsetDone("The ${app.label} call to ${person.name} did not start: $why.", failed = true, subject = person.name)
+        else HandsetDone(
+            "${app.label} was asked to call ${person.name} and opened. Say only that, in a few words; if the phone is locked it may wait to be unlocked.",
+            subject = person.name,
+        )
+    }
+
+    // Skynet: the way left when a chat app gave no reply to send through: the chat opened with the words ready, and
+    // the wearer sends. Nothing leaves the phone here.
+    override suspend fun openChat(who: String, app: ChatApp, message: String): HandsetDone = withContext(Dispatchers.IO) {
+        val person = when (val found = contacts.person(who)) {
+            is Who.Not -> return@withContext HandsetDone(found.text, failed = !found.ask, asked = found.ask)
+            is Who.One -> found
+        }
+        val opened = chats.write(app, person.contact, person.numbers.first().number, message)
+        val why = opened.why
+        if (why != null) {
+            log.add("Phone: could not open ${person.name}'s chat in ${app.label}: $why")
+            return@withContext HandsetDone(
+                "Not sent. ${app.label} has given no way to write to ${person.name} from here, which it does only once they " +
+                    "write to the wearer, and their chat could not be opened: $why. Offer a text message (send_text) or a call.",
+                failed = true, subject = person.name,
+            )
+        }
+        log.add("Phone: opened ${person.name}'s chat in ${app.label} for the wearer to send, the message ${opened.ready.words}")
+        HandsetDone(
+            "Not sent yet. ${app.label} has given no way to write to ${person.name} from here, which it does only once they " +
+                "write to the wearer, so their chat was opened on the phone with the message ${opened.ready.words}. The wearer " +
+                "has to send it there, after unlocking the phone if it is locked. Say that in a few words.",
+            subject = person.name,
+        )
     }
 
     override suspend fun text(who: String, kind: String, message: String): HandsetDone = withContext(Dispatchers.IO) {

@@ -82,6 +82,46 @@ class PhotoTest {
     }
 
     @Test
+    fun aRefusalNamesWhatTheGlassesReport() {
+        val why = Photo.whyNoPhoto(Photo.Condition(batteryPercent = 80, captureLightOk = false, freeMb = 4000), spokeNotice = true)
+        assertTrue(why, "capture light" in why)
+        assertTrue(why, "said why in their own voice" in why)
+        assertTrue(why, "battery" !in why && "storage" !in why)
+    }
+
+    @Test
+    fun aLowBatteryCountsOnlyOffTheCharger() {
+        assertTrue("battery is low (7%)" in Photo.whyNoPhoto(Photo.Condition(batteryPercent = 7, charging = false), spokeNotice = false))
+        assertTrue("battery" !in Photo.whyNoPhoto(Photo.Condition(batteryPercent = 7, charging = true), spokeNotice = false))
+    }
+
+    @Test
+    fun fullStorageIsNamedWithWhatIsLeft() {
+        assertTrue("storage is nearly full (12 MB free)" in Photo.whyNoPhoto(Photo.Condition(freeMb = 12), spokeNotice = false))
+    }
+
+    @Test
+    fun aSpokenNoticeWithNothingElseAsksTheWearerToListen() {
+        // 14 Dec: the glasses played voicenotif_92281129 a second after the shutter and took no photo.
+        val why = Photo.whyNoPhoto(Photo.Condition(batteryPercent = 64, charging = false, captureLightOk = true, tooHot = false, freeMb = 20_000), spokeNotice = true)
+        assertTrue(why, "refused" in why && "listen for what they say" in why)
+        assertTrue(Photo.isSpokenNotice("voicenotif_92281129"))
+        assertFalse(Photo.isSpokenNotice("3c209503-5c9d-4c5d-9112-bfbd17655a8c"))
+    }
+
+    @Test
+    fun silenceWithNothingKnownPointsToARestart() {
+        val why = Photo.whyNoPhoto(Photo.Condition(), spokeNotice = false)
+        assertTrue(why, "did not answer" in why && "restarting" in why)
+        assertEquals("nothing known", Photo.Condition().line())
+    }
+
+    @Test
+    fun theLogLineSaysOnlyWhatIsKnown() {
+        assertEquals("battery 64% and charging, worn, 20000 MB free", Photo.Condition(batteryPercent = 64, charging = true, worn = true, freeMb = 20_000).line())
+    }
+
+    @Test
     fun waitsFitTheGlassesBudget() {
         // ev73's short wait plus the shutter leave the model and the voice their time before the glasses give up.
         assertTrue(Photo.EV73_WAIT_MS + Photo.SHUTTER_WAIT_MS <= Photo.GLASSES_BUDGET_MS)

@@ -195,6 +195,7 @@ class Brain(
         deep: Boolean = false,
         talk: TalkTools? = null,
         slowLook: (() -> Unit)? = null,
+        clip: Boolean = true,
     ): Reply = withContext(Dispatchers.IO) {
         // With the camera off only a stop goes without the model; the model answers the rest, its camera tools withheld.
         val keyword = if (audio == null && cameraAction != null && audience == Audience.GLASSES) {
@@ -223,7 +224,7 @@ class Brain(
         }
         val turn = Turn(
             box, image, glasses?.described(), canEnd, capturePhoto, cameraAction, appTools.tools(), deep = deep, talk = talk,
-            canClip = capturePhoto != null, slowLook = slowLook, language = if (locale.language == "bg") "bg" else "en",
+            canClip = capturePhoto != null && clip, slowLook = slowLook, language = if (locale.language == "bg") "bg" else "en",
         )
         // Skynet: the photo that came with the question is the first look.
         if (image != null) turn.looks = 1

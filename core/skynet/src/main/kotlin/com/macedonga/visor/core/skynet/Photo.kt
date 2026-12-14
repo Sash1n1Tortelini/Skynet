@@ -1,5 +1,8 @@
 package com.macedonga.visor.core.skynet
 
+/** The shutter was asked and the glasses took no photo: [condition] is what they said of themselves then. */
+class NoPhoto(val condition: Photo.Condition) : IllegalStateException(Photo.whyNoPhoto(condition, spokeNotice = false))
+
 /** Skynet's photo rules for a question about what the wearer sees. Ray-Ban Meta Gen 1 ignores ev73. */
 object Photo {
     /** How long ev73 gets before the shutter takes the photo instead. */
@@ -91,4 +94,56 @@ object Photo {
         Switch.UNREADABLE -> "the glasses do not share their settings, so Skynet cannot let them take photos for the phone"
         Switch.MISSING -> "these glasses have no setting that lets them take photos for the phone"
     }
+
+    /**
+     * What the glasses said of themselves when the shutter was asked, as far as they have: each null when they have
+     * not said. The reason for a photo they did not take is often here.
+     */
+    data class Condition(
+        val batteryPercent: Int? = null,
+        val charging: Boolean? = null,
+        val worn: Boolean? = null,
+        val captureLightOk: Boolean? = null,
+        val tooHot: Boolean? = null,
+        val freeMb: Long? = null,
+    ) {
+        /** For the log: only what the glasses have said. */
+        fun line(): String = listOfNotNull(
+            batteryPercent?.let { "battery $it%" + if (charging == true) " and charging" else "" },
+            worn?.let { if (it) "worn" else "not worn" },
+            captureLightOk?.let { if (it) "capture light fine" else "capture light not working or covered" },
+            tooHot?.let { if (it) "too hot" else "not too hot" },
+            freeMb?.let { "$it MB free" },
+        ).joinToString(", ").ifEmpty { "nothing known" }
+    }
+
+    /** Under this much free storage a photo may not fit; the glasses keep some for themselves. */
+    const val LOW_STORAGE_MB = 100L
+
+    /** At or under this charge the glasses save what is left. */
+    const val LOW_BATTERY_PERCENT = 10
+
+    /**
+     * Why the glasses took no photo when the shutter was asked, to pass on in a few words. What they report of
+     * themselves that would explain it comes first; [spokeNotice]: they played one of their own spoken notices just
+     * then, which is their way of saying why.
+     */
+    fun whyNoPhoto(c: Condition, spokeNotice: Boolean): String {
+        val causes = listOfNotNull(
+            "their capture light is covered or not working, and they take no photo without it".takeIf { c.captureLightOk == false },
+            "they are too hot and need to cool down".takeIf { c.tooHot == true },
+            "their storage is nearly full (${c.freeMb} MB free)".takeIf { c.freeMb != null && c.freeMb < LOW_STORAGE_MB },
+            "their battery is low (${c.batteryPercent}%)".takeIf { c.batteryPercent != null && c.batteryPercent <= LOW_BATTERY_PERCENT && c.charging != true },
+        )
+        val heard = if (spokeNotice) " and said why in their own voice just then" else ""
+        return when {
+            causes.isNotEmpty() -> "the glasses refused to take the photo$heard: ${causes.joinToString("; ")}"
+            spokeNotice -> "the glasses refused to take the photo$heard; nothing they report explains it, so the wearer " +
+                "should listen for what they say, and restart the glasses if it keeps happening"
+            else -> "the glasses did not answer the request for a photo; restarting the glasses has cleared this before"
+        }
+    }
+
+    /** The glasses' own spoken notices, as they name them when one plays (event 416). */
+    fun isSpokenNotice(id: String): Boolean = id.startsWith("voicenotif_")
 }

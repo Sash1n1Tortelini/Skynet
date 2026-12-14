@@ -2,6 +2,9 @@ package com.macedonga.visor.core.assistant
 
 import com.macedonga.visor.core.assistant.mcp.ToolAction
 import com.macedonga.visor.core.assistant.mcp.ToolResult
+import com.macedonga.visor.core.skynet.ChatApp
+import com.macedonga.visor.core.skynet.ChatTarget
+import com.macedonga.visor.core.skynet.ChatTargets
 import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
@@ -21,6 +24,15 @@ interface Handset {
      * when [whatsApp].
      */
     suspend fun call(who: String, kind: String, whatsApp: Boolean): HandsetDone
+
+    /** Skynet: calls [who], named as for [call], in the chat app [app], as that app's own voice call. */
+    suspend fun callIn(who: String, kind: String, app: ChatApp): HandsetDone
+
+    /**
+     * Skynet: opens [who]'s chat in [app] on the phone with [message] ready, for the wearer to send by hand: the way
+     * left when the app gave no reply to send through.
+     */
+    suspend fun openChat(who: String, app: ChatApp, message: String): HandsetDone
 
     /** Texts [message] to [who], named as for [call]. */
     suspend fun text(who: String, kind: String, message: String): HandsetDone
@@ -53,8 +65,12 @@ data class HandsetDone(val text: String, val failed: Boolean = false, val subjec
 /** [Handset] and the phone's notifications ([messaging]) as tools for the model. */
 internal class HandsetTools(private val handset: Handset, private val messaging: () -> Messaging?) {
 
-    val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, and send a " +
-        "text message with send_text. messages reads the chats in the phone's notifications and reply_message answers one. " +
+    val prompt = " On the phone you can also call a contact or a number with call, at once when the wearer asks, on the " +
+        "phone line or in WhatsApp, Viber, Messenger, Telegram or Signal when they name the app, and send a " +
+        "text message with send_text. Contacts are found whether saved in Cyrillic or Latin letters: give a name as the " +
+        "wearer said it. messages reads the chats in the phone's notifications and reply_message answers one. " +
+        "send_message writes to a person or group in a chat app the wearer names, such as Viber or Messenger; send_text " +
+        "is for a plain text message (SMS). " +
         "recent_calls says who called, find_phone rings the phone, location says where the wearer is, phone_status gives " +
         "the phone's battery and sound mode, calendar reads the wearer's events, weather gives the weather here or in a " +
         "place the wearer names."
@@ -62,12 +78,13 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
     val tools: List<Triple<String, String, JSONObject>> = listOf(
         Triple(
             "call",
-            "Call a contact or a number from the wearer's phone. When several contacts or numbers match, the result lists them: " +
-                "ask the wearer which, then call again. Never say a call started unless this tool says so.",
+            "Call a contact or a number from the wearer's phone, on the phone line or in a chat app. When several contacts " +
+                "or numbers match, or only a similar name is found, the result lists them: ask the wearer which, then call " +
+                "again. Never say a call started unless this tool says so.",
             schema(
                 "who" to text("The contact's name as the wearer said it, or a number the wearer said or a search gave."),
                 "kind" to text("The number's kind, only when the wearer said it.", "mobile", "home", "work", "other"),
-                "app" to text("whatsapp only when the wearer asked for a WhatsApp call.", "phone", "whatsapp"),
+                "app" to text("The chat app, only when the wearer named one; phone otherwise.", "phone", *ChatApp.names.toTypedArray()),
                 required = listOf("who"),
             ),
         ),
@@ -95,6 +112,19 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
                 "to" to text("The conversation's name, as messages lists it or the wearer says it."),
                 "app" to text("The app, only when the wearer named it."),
                 "text" to text("The reply, as the wearer dictated it."),
+                required = listOf("to", "text"),
+            ),
+        ),
+        Triple(
+            "send_message",
+            "Send a message in a chat app (WhatsApp, Viber, Messenger, Telegram, Signal and others) to a person or group " +
+                "the wearer names. It goes out at once, with the phone locked, to anyone who wrote to the wearer in that " +
+                "app lately; for anyone else the chat is opened on the phone for the wearer to send. Send the wearer's " +
+                "own words; when the person or the words are unclear, ask first. Say only what this tool says happened.",
+            schema(
+                "to" to text("The person's or group's name, as the wearer said it."),
+                "app" to text("The chat app, when the wearer named one."),
+                "text" to text("The message, as the wearer dictated it."),
                 required = listOf("to", "text"),
             ),
         ),
@@ -146,7 +176,16 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         "call" -> {
             val who = input.optString("who").trim()
             if (who.isEmpty()) ToolResult("no one to call", true) to null
-            else acted(handset.call(who, input.optString("kind").trim(), input.optString("app").trim().equals("whatsapp", true)), "Call", "call", who)
+            else {
+                val kind = input.optString("kind").trim()
+                // WhatsApp keeps Visor's own way; the other chat apps go by what they put in the phone's contacts.
+                val done = when (val app = ChatApp.of(input.optString("app"))) {
+                    null -> handset.call(who, kind, false)
+                    ChatApp.WHATSAPP -> handset.call(who, kind, true)
+                    else -> handset.callIn(who, kind, app)
+                }
+                acted(done, "Call", "call", who)
+            }
         }
         "send_text" -> {
             val to = input.optString("to").trim()
@@ -183,6 +222,15 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
                 else -> reply(to, input.optString("app").trim(), message)
             }
         }
+        "send_message" -> {
+            val to = input.optString("to").trim()
+            val message = input.optString("text").trim()
+            when {
+                to.isEmpty() -> ToolResult("no one to write to", true) to null
+                message.isEmpty() -> ToolResult("no message; ask the wearer what to say", true) to null
+                else -> write(to, input.optString("app").trim(), message, open = true)
+            }
+        }
         else -> null
     }
 
@@ -199,12 +247,13 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         }, false)
     }
 
-    private fun reply(to: String, app: String, message: String): Pair<ToolResult, ToolAction?> {
+    private suspend fun reply(to: String, app: String, message: String): Pair<ToolResult, ToolAction?> {
         val phone = messaging() ?: return ToolResult(NO_LISTENER, true) to null
         val found = phone.chats().filter { matches(it, to) && (app.isEmpty() || plain(it.conversation.app).contains(plain(app))) }
         val chat = found.singleOrNull() ?: found.singleOrNull { plain(it.conversation.sender) == plain(to) }
             ?: return if (found.isEmpty()) {
-                ToolResult("No conversation with $to in the phone's notifications. For a text message, use send_text.", false) to null
+                // Skynet: a chat that left the notifications may still take a reply, and a name said in the other alphabet fits.
+                write(to, app, message, open = false)
             } else {
                 ToolResult("Several conversations match: ${found.joinToString("; ") { "${it.conversation.sender} on ${it.conversation.app}" }}. Ask the wearer which one.", false) to null
             }
@@ -214,6 +263,61 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
         val ok = why == null
         return ToolResult(if (ok) "Sent to ${c.sender} on ${c.app}: \"$message\"." else "The reply to ${c.sender} did not go: $why.", !ok) to
             ToolAction("", "Reply · ${c.sender}", ok, kind = "reply_message", subject = c.sender)
+    }
+
+    /**
+     * Skynet: [message] to the conversation [to] names, through the reply its app gave with a notification: one still
+     * up, or one kept after it went. When there is none and [open], the chat is opened on the phone instead.
+     */
+    private suspend fun write(to: String, app: String, message: String, open: Boolean): Pair<ToolResult, ToolAction?> {
+        val phone = messaging()
+        val up = phone?.chats().orEmpty().filter { it.canReply }
+        // One still in the notifications is written to there, where its app shows the message going.
+        val kept = phone?.kept().orEmpty().filter { k -> up.none { it.conversation.key == k.conversation.key } }
+        val targets = (up.map { it to false } + kept.map { it to true }).map { (chat, old) ->
+            val c = chat.conversation
+            ChatTarget(c.sender, c.app, c.pkg, chat.group, c to old)
+        }
+        when (val found = ChatTargets.find(to, app, targets)) {
+            is ChatTargets.Found.Ask -> {
+                val names = found.targets.take(MAX_LISTED).joinToString("; ") { "${it.name} on ${it.app}" }
+                return ToolResult(
+                    if (found.bySound) "No conversation is named \"$to\". The closest: $names. Ask the wearer whether they mean one of them, then send again with that name exactly as written here."
+                    else "Several conversations match: $names. Ask the wearer which one.",
+                    false,
+                ) to null
+            }
+            is ChatTargets.Found.One -> {
+                val (c, old) = found.target.ref
+                val why = if (phone == null) "Visor cannot see the phone's notifications" else phone.reply(c, message)
+                if (why == null) {
+                    // A reply kept from a notification that has gone is handed to the app unseen: nothing shows it going.
+                    val said = if (old) {
+                        "Handed to ${c.app} for ${c.sender}: \"$message\". ${c.app} does not confirm a message sent this way; say it was passed to ${c.app} for ${c.sender}, in a few words."
+                    } else {
+                        "Sent to ${c.sender} on ${c.app}: \"$message\"."
+                    }
+                    return ToolResult(said, false) to ToolAction("", "Message · ${c.sender}", true, kind = "send_message", subject = c.sender)
+                }
+                val chatApp = ChatApp.of(c.app)
+                if (!open || chatApp == null) {
+                    return ToolResult("The message to ${c.sender} did not go: $why.", true) to
+                        ToolAction("", "Message · ${c.sender}", false, kind = "send_message", subject = c.sender)
+                }
+                return acted(handset.openChat(to, chatApp, message), "Open chat", "open_chat", to)
+            }
+            ChatTargets.Found.None -> {
+                val chatApp = ChatApp.of(app)
+                if (!open) {
+                    return ToolResult("No conversation with $to to reply in. For a new message in a chat app use send_message; for a text message, send_text.", false) to null
+                }
+                if (chatApp == null) {
+                    val why = if (phone == null) NO_LISTENER else "$to has not written lately in a chat app, so no app has given a way to write to them from here."
+                    return ToolResult("$why Ask the wearer which app to open for it, or offer a text message (send_text) or a call.", false) to null
+                }
+                return acted(handset.openChat(to, chatApp, message), "Open chat", "open_chat", to)
+            }
+        }
     }
 
     /** A conversation named [what]: by its name, a sender in it, or its app. */
@@ -233,6 +337,7 @@ internal class HandsetTools(private val handset: Handset, private val messaging:
     private companion object {
         const val NO_LISTENER = "Visor cannot see the phone's notifications. Tell the wearer to allow Notification access in Visor, " +
             "Settings > Phone access."
+        const val MAX_LISTED = 5
 
         fun plain(s: String) = Normalizer.normalize(s.trim(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
 

@@ -6,6 +6,7 @@ import android.provider.ContactsContract.CommonDataKinds.Nickname
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.ContactsContract.Data
 import android.net.Uri
+import com.macedonga.visor.core.skynet.Names
 import com.macedonga.visor.ui.allows
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.Normalizer
@@ -26,28 +27,27 @@ sealed interface Pick {
     data class Not(val text: String, val ask: Boolean) : Pick
 }
 
+/** The one person a request names, with every number of theirs, or the words for the model when there is none or several. */
+sealed interface Who {
+    /** [contact] is 0 for a number said outright, which may be no contact's. */
+    data class One(val contact: Long, val name: String, val numbers: List<ContactNumber>) : Who
+
+    data class Not(val text: String, val ask: Boolean) : Who
+}
+
 /** Finds the number the wearer means by a contact's name, as they say it to the glasses. */
 @Singleton
 class ContactFinder @Inject constructor(@ApplicationContext private val context: Context) {
 
     /** The number [who] names: a number as it is, else a contact by name or nickname, narrowed by [kind]. */
     fun pick(who: String, kind: String): Pick {
-        if (isNumber(who)) return Pick.One(ContactNumber(0, who, who.filter { it.isDigit() || it == '+' }, "", false))
-        if (!context.allows(Manifest.permission.READ_CONTACTS)) return Pick.Not(NO_CONTACTS, false)
-        val found = runCatching { byName(who).ifEmpty { byNickname(who) } }.getOrDefault(emptyList())
-        if (found.isEmpty()) {
-            return Pick.Not("No contact matches \"$who\". Ask the wearer for the name as it is saved on the phone, or the number.", false)
+        val person = when (val found = person(who)) {
+            is Who.Not -> return Pick.Not(found.text, found.ask)
+            is Who.One -> found
         }
-        val people = found.groupBy { it.contact }.values
-        // Several people match "Anna": the one saved as exactly that, else the wearer picks.
-        val person = people.singleOrNull() ?: people.singleOrNull { plain(it.first().name) == plain(who) }
-            ?: return Pick.Not(
-                "Several contacts match \"$who\": ${people.take(MAX_LISTED).joinToString("; ") { it.first().name }}. " +
-                    "Ask the wearer which one, then try again with the full name.",
-                true,
-            )
-        val name = person.first().name
-        val numbers = person.distinctBy { digits(it.number) }
+        if (person.contact == 0L) return Pick.One(person.numbers.first())
+        val name = person.name
+        val numbers = person.numbers
         val wanted = if (kind.isEmpty()) numbers else numbers.filter { it.kind.equals(kind, ignoreCase = true) }
         val chosen = wanted.singleOrNull()
             ?: wanted.singleOrNull { it.primary }
@@ -57,6 +57,53 @@ class ContactFinder @Inject constructor(@ApplicationContext private val context:
         val listed = numbers.joinToString("; ") { "${it.kind.ifEmpty { "number" }} ${it.number}" }
         val lead = if (wanted.isEmpty()) "$name has no $kind number" else "$name has several numbers"
         return Pick.Not("$lead: $listed. Ask the wearer which one, then try again with that number.", true)
+    }
+
+    /**
+     * The person [who] names: a number as it is, else a contact by name or nickname. Skynet: the phone's own search
+     * knows a name only in the letters it is saved in, so the name is also compared by ear ([Names]): "Georgi Ivanov"
+     * as the glasses hear it finds "Георги Иванов", and a Bulgarian question finds a contact saved in Latin letters.
+     */
+    fun person(who: String): Who {
+        if (isNumber(who)) {
+            val number = who.filter { it.isDigit() || it == '+' }
+            return Who.One(0, who, listOf(ContactNumber(0, who, number, "", false)))
+        }
+        if (!context.allows(Manifest.permission.READ_CONTACTS)) return Who.Not(NO_CONTACTS, false)
+        val direct = runCatching { byName(who).ifEmpty { byNickname(who) } }.getOrDefault(emptyList())
+        val (fit, heard) = runCatching { byEar(who) }.getOrDefault(null to emptyList())
+        val found = when {
+            // The same name in the other alphabet stands beside what the phone's search found.
+            direct.isNotEmpty() -> (direct + if (fit != null && fit <= Names.Fit.WORDS) heard else emptyList())
+                .distinctBy { it.contact to digits(it.number) }
+            // A name that only sounds like the one said is offered, never called or written outright.
+            fit == Names.Fit.SOUNDS -> return Who.Not(
+                "No contact is saved as \"$who\". The closest: ${heard.map { it.name }.distinct().take(MAX_LISTED).joinToString("; ")}. " +
+                    "Ask the wearer whether they mean one of them, then try again with that name exactly as written here.",
+                true,
+            )
+            else -> heard
+        }
+        if (found.isEmpty()) {
+            return Who.Not("No contact matches \"$who\". Ask the wearer for the name as it is saved on the phone, or the number.", false)
+        }
+        val people = found.groupBy { it.contact }.values
+        // Several people match "Anna": the one saved as exactly that, else the wearer picks.
+        val person = people.singleOrNull() ?: people.singleOrNull { plain(it.first().name) == plain(who) }
+            ?: people.singleOrNull { Names.fit(who, it.first().name) == Names.Fit.SAME }
+            ?: return Who.Not(
+                "Several contacts match \"$who\": ${people.take(MAX_LISTED).joinToString("; ") { it.first().name }}. " +
+                    "Ask the wearer which one, then try again with the full name.",
+                true,
+            )
+        return Who.One(person.first().contact, person.first().name, person.distinctBy { digits(it.number) })
+    }
+
+    /** Everyone with a number whose name fits [who] best by ear, with how well. */
+    private fun byEar(who: String): Pair<Names.Fit?, List<ContactNumber>> {
+        val people = numbers(Phone.CONTENT_URI, null, null).groupBy { it.contact }.values.toList()
+        val (fit, best) = Names.best(who, people) { it.first().name }
+        return fit to best.flatten()
     }
 
     private fun byName(who: String): List<ContactNumber> =

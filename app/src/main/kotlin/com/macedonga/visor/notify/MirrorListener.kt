@@ -28,6 +28,7 @@ import com.macedonga.visor.core.assistant.PhoneChat
 import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.isDisplayBuild
 import com.macedonga.visor.core.session.LinkState
+import com.macedonga.visor.core.skynet.ChatApp
 import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.ui.allows
 import dagger.hilt.android.AndroidEntryPoint
@@ -112,6 +113,7 @@ class MirrorListener : NotificationListenerService(), Messaging {
 
     override fun onListenerDisconnected() {
         if (assistant.messaging === this) assistant.messaging = null
+        textReplies.forget()
         watcher?.cancel()
         watcher = null
         sessions?.removeOnActiveSessionsChangedListener(onSessions)
@@ -135,6 +137,7 @@ class MirrorListener : NotificationListenerService(), Messaging {
 
     private fun posted(sbn: StatusBarNotification, rankingMap: RankingMap) {
         textReplies.touched(sbn.key)
+        keepReply(sbn)
         if (!wanted(sbn, rankingMap)) return
         val display = display()
         // The Messages app's conversations are kept whether or not the glasses listen: the Display's list reads them.
@@ -182,6 +185,23 @@ class MirrorListener : NotificationListenerService(), Messaging {
             channel = n.channelId,
         )
         deliver(note)
+    }
+
+    /**
+     * Skynet: keeps a chat's reply for after its notification goes, so the wearer can write to that person by voice
+     * with the phone locked. Whatever the glasses are set to announce, and in memory only.
+     */
+    private fun keepReply(sbn: StatusBarNotification) {
+        if (sbn.packageName == packageName) return
+        val n = sbn.notification
+        val action = replyAction(n) ?: return
+        textReplies.seen(sbn.key, action)
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        // A chat by its layout, by what it calls itself, or by the app it is from: not every chat app uses the layout.
+        val known = n.category == Notification.CATEGORY_MESSAGE || ChatApp.entries.any { it.runs(sbn.packageName, "") }
+        if (!chat(n) && !known && sbn.packageName != Telephony.Sms.getDefaultSmsPackage(this)) return
+        val c = chatOf(sbn) ?: return
+        textReplies.keep(sbn.key, sbn.packageName, c.conversation.app, c.conversation.sender, c.group, action, System.currentTimeMillis())
     }
 
     /** To the glasses now, or once the conversation with the assistant is over. */
@@ -358,9 +378,13 @@ class MirrorListener : NotificationListenerService(), Messaging {
     override fun reply(conversation: Conversation, text: String): String? {
         val action = textReplies.byKey(conversation.key)
             ?: active().firstOrNull { it.key == conversation.key }?.let { replyAction(it.notification) }
-            ?: return "that notification is gone"
+            // Skynet: the notification went; the reply it carried is kept.
+            ?: return textReplies.sendKept(this, conversation.key, text, System.currentTimeMillis())
         return textReplies.send(this, action, text)
     }
+
+    override fun kept(): List<PhoneChat> = textReplies.kept(System.currentTimeMillis())
+        .map { PhoneChat(Conversation(it.key, it.name, it.app, it.pkg), it.group, emptyList(), true) }
 
     override fun chats(): List<PhoneChat> {
         val sms = Telephony.Sms.getDefaultSmsPackage(this)
@@ -400,7 +424,7 @@ class MirrorListener : NotificationListenerService(), Messaging {
             ?: lines.last().sender
         val app = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }
             .getOrDefault(sbn.packageName)
-        return PhoneChat(Conversation(sbn.key, name, app), group, lines, replyAction(n) != null)
+        return PhoneChat(Conversation(sbn.key, name, app, sbn.packageName), group, lines, replyAction(n) != null)
     }
 
     private fun ready() = connection.state.value.link == LinkState.READY

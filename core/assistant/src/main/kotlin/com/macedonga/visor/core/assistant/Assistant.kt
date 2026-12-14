@@ -21,6 +21,7 @@ import com.macedonga.visor.core.session.DataXMessage
 import com.macedonga.visor.core.session.LinkState
 import com.macedonga.visor.core.session.Responder
 import com.macedonga.visor.core.skynet.Looks as SkynetLooks
+import com.macedonga.visor.core.skynet.NoPhoto
 import com.macedonga.visor.core.skynet.Photo as SkynetPhoto
 import com.macedonga.visor.core.skynet.Speech as SkynetSpeech
 import java.io.ByteArrayOutputStream
@@ -638,6 +639,8 @@ class Assistant(
         @Volatile var ev73Ignored = false
         // Skynet: why the shutter took no photo for a question, so the answer can say it.
         val noPhotoWhy = ConcurrentHashMap<String, String>()
+        // Skynet: when the glasses last played one of their own spoken notices: after a shutter, their way of refusing.
+        @Volatile var spokenNoticeAt = 0L
         // Skynet: the language each question was heard in, for its answer.
         val heardIn = ConcurrentHashMap<String, Locale>()
         // Skynet: when each question heard by speech-to-text was asked, so the time spent hearing it comes out of
@@ -1030,6 +1033,15 @@ class Assistant(
             EV_REMOTE_IMAGE_CAPTURE_RESPONSE -> {
                 pending?.saw("ev74")
                 say("The glasses took the photo: ${describe(event.body)}")
+            }
+            EV_SOUND_PLAYING -> {
+                val id = runCatching { Thrift.loads(event.body)[1].asText() }.getOrDefault("")
+                if (SkynetPhoto.isSpokenNotice(id)) {
+                    l.spokenNoticeAt = System.currentTimeMillis()
+                    say("Skynet: the glasses play one of their own spoken notices ($id)")
+                } else {
+                    say("${eventName(event.id)} (${event.id}), ${event.body.size} bytes ${describe(event.body)}")
+                }
             }
             CustomWakeWord.EV_RESULT -> wakeWord.onResult(runCatching { Thrift.loads(event.body) }.getOrDefault(emptyMap()))
             // ev387 acknowledges a tool call; ev396 is the tool registry sync sent at connect: nothing to answer.
@@ -1674,7 +1686,9 @@ class Assistant(
             (if (alwaysPhoto && !visual.glassesCaptured && !visual.glassesWantImage) {
                 "A photo from the glasses was requested with this question, but it did not arrive; mention that only if the question needs what the wearer sees."
             } else {
-                "The wearer seems to ask about what they see, but the photo from the glasses did not arrive; say so briefly."
+                "The wearer seems to ask about what they see, but the photo from the glasses did not arrive; say so in a few " +
+                    "words, then still help with what needs no photo: for a building or a place, the map tools, when you have " +
+                    "them, say what is near the wearer, though not which one they face."
             }).takeIf { visualQuestion && image == null && read.isNullOrBlank() },
             noPhotoWhy?.let { "Why there is no photo, to pass on in a few words: $it." }
                 .takeIf { visualQuestion && image == null && read.isNullOrBlank() },
@@ -2169,8 +2183,7 @@ class Assistant(
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (error: Exception) {
-                        say("Skynet: shutter photo failed: ${error.message}")
-                        l.noPhotoWhy[waiting.interaction] = error.message ?: "the glasses did not take the photo"
+                        l.noPhotoWhy[waiting.interaction] = whyNoPhoto(l, error, started)
                         null
                     }
                 }
@@ -2184,6 +2197,18 @@ class Assistant(
         say(if (image != null) "Skynet: photo by the shutter in ${System.currentTimeMillis() - started} ms, ${image.size / 1000} KB"
             else "Skynet: no photo by the shutter after ${System.currentTimeMillis() - started} ms")
         return image
+    }
+
+    /**
+     * Skynet: why the shutter asked at [started] gave no photo, logged with what the glasses said of themselves. A
+     * spoken notice of theirs since then is their way of refusing.
+     */
+    private fun whyNoPhoto(l: Link, error: Exception, started: Long): String {
+        val refused = error as? NoPhoto
+            ?: return (error.message ?: "the glasses did not take the photo").also { say("Skynet: shutter photo failed: $it") }
+        val why = SkynetPhoto.whyNoPhoto(refused.condition, spokeNotice = l.spokenNoticeAt >= started)
+        say("Skynet: shutter photo failed: $why. The glasses then: ${refused.condition.line()}")
+        return why
     }
 
     /** Hand [bytes] to the question waiting for a photo; true once it has one. */
@@ -2497,11 +2522,17 @@ class Assistant(
         say("Skynet: answering \"$question\" on the phone's media audio, as the glasses closed it")
         var problem = ""
         val deep = SkynetSpeech.thinkHarder(question)
-        val budget = if (deep) DEEP_BUDGET_MS else ALOUD_BUDGET_MS
+        // Skynet: the shutter needs no open turn, so a question the glasses closed can still be about what the wearer
+        // sees. One photo at a time, and only when the model asks for it.
+        val look = aloudLook(interaction)
+        val budget = if (deep) DEEP_BUDGET_MS else ALOUD_BUDGET_MS + if (look != null) SkynetPhoto.SHUTTER_WAIT_MS else 0L
         if (deep) say("Skynet: thinking longer on this one, up to ${budget / 1000} s")
         val reply = try {
             withTimeout(budget) {
-                brain.answer(question, locale, pastOf(interaction), note = ALOUD_NOTE + OVERHEARD_NOTE, deep = deep, talk = TalkTools(diary, interaction, ::say))
+                brain.answer(
+                    question, locale, pastOf(interaction), note = (if (look != null) ALOUD_LOOK_NOTE else ALOUD_NOTE) + OVERHEARD_NOTE,
+                    capturePhoto = look, deep = deep, talk = TalkTools(diary, interaction, ::say), clip = false,
+                )
             }
         } catch (error: Exception) {
             problem = if (error is TimeoutCancellationException) "no answer in ${budget / 1000} s" else error.why()
@@ -2522,6 +2553,28 @@ class Assistant(
         val text = reply.text.trim()
         if (text.isEmpty()) return
         speakOverMedia(text, locale)
+    }
+
+    /**
+     * Skynet: the look for a question answered aloud: the shutter's photo, kept with the question. Null with the camera
+     * off or no shutter, and then the model has no look to ask for.
+     */
+    private fun aloudLook(interaction: String): (suspend () -> ByteArray?)? {
+        val take = shutterPhoto?.takeIf { store.config.value.vision } ?: return null
+        return {
+            val asked = System.currentTimeMillis()
+            val photo = try {
+                withTimeoutOrNull(SkynetPhoto.SHUTTER_WAIT_MS) { take()?.let(::toModelJpeg) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failed: Exception) {
+                // The model is told why, as it is for a question the glasses took.
+                throw IllegalStateException(link?.let { whyNoPhoto(it, failed, asked) } ?: failed.message ?: "the glasses did not take the photo")
+            }
+            say(if (photo != null) "Skynet: photo by the shutter in ${System.currentTimeMillis() - asked} ms, ${photo.size / 1000} KB"
+                else "Skynet: no photo by the shutter after ${System.currentTimeMillis() - asked} ms")
+            photo?.also { keepPhoto(interaction, it) }
+        }
     }
 
     /**
@@ -2710,6 +2763,8 @@ class Assistant(
         val OVERHEARD = Regex("^\\W*SKIP\\W*$", RegexOption.IGNORE_CASE)
         const val ALOUD_NOTE = "The glasses could not take this question, so your answer plays on their speakers as Bluetooth " +
             "audio, with no photo. If it needs what the wearer sees, say in a few words that you cannot see it this time."
+        const val ALOUD_LOOK_NOTE = "The glasses could not take this question, so your answer plays on their speakers as " +
+            "Bluetooth audio. No photo came with it: when it needs what the wearer sees, look_at_view takes one."
         const val PHOTO_MAX_BYTES = 20_000_000L
         const val MCP_WAIT_MS = 8_000L
         // A turn waits this long at most for the glasses to describe tools it has not seen.

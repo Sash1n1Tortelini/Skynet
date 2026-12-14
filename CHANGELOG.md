@@ -9,6 +9,38 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-14
+
+### Added
+- Messages in chat apps by voice: "send a message to Ivan on Viber: I am running late". It goes out at once, with
+  the phone locked, to anyone who has written to you in that app since Skynet last started (up to three days
+  back), in WhatsApp, Viber, Messenger, Telegram, Signal and any other app whose notifications take a reply. Android
+  lets no app send a new message for another one; what an app does give is the reply on its notification, and
+  Skynet now keeps that reply after the notification is gone. It is kept in the phone's memory only, never saved,
+  forgotten when notification access is interrupted, and dropped as soon as the app uses the same reply for
+  another chat, so a message cannot go to someone else. An app does not confirm a message sent this way, so the
+  answer says it was passed to the app. Not yet tried on a phone: check the first ones arrive.
+- For someone who has not written, the chat is opened on the phone for you to send: in WhatsApp with the words
+  already typed in, in the other apps with the words on the clipboard to paste. Nothing is sent until you press
+  Send, and a locked phone waits to be unlocked.
+- Calls in Viber, Messenger, Telegram and Signal as well as WhatsApp: "call Maria on Viber". Each app puts its own
+  entries on the people it knows in the phone's contacts, and Skynet opens the app's call entry, as tapping it in
+  Contacts does; a free call is taken before a paid one (Viber Out). When an app offers no call for a contact, the
+  event log lists the entries it does have. Not yet tried on a phone with each app.
+- Contacts are found whether they are saved in Cyrillic or Latin letters: "Georgi Ivanov" finds "Георги Иванов",
+  and a Bulgarian question finds a contact saved in Latin. A name that only sounds like a saved one ("George") is
+  offered, never called or written to outright.
+- A Bulgarian question, which is answered over Bluetooth, can now use the camera: when it is about what you see,
+  the model takes one photo by the shutter, as it does for English questions.
+
+### Fixed
+- When the glasses take no photo for a question, the answer now says why where the glasses show it: the capture
+  light not working or covered, the glasses too hot, storage full, or the battery low. When they refuse and say
+  why in their own voice, the answer says to listen for that, and to restart the glasses if it keeps happening,
+  which has cleared it before. The event log keeps the glasses' state at that moment.
+- A question about a building or a place still gets what the map knows of the places around you when no photo
+  came, instead of only an apology.
+
 ## [1.9.3] - 2026-12-14
 
 ### Fixed
