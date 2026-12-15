@@ -22,6 +22,8 @@ import com.macedonga.visor.core.media.LiveStream
 import com.macedonga.visor.core.media.MediaImport
 import com.macedonga.visor.core.media.SVC_HN_SCREENCAST
 import com.macedonga.visor.core.session.LinkState
+import com.macedonga.visor.core.skynet.ChargeTrail
+import com.macedonga.visor.core.skynet.RetryFold
 import com.macedonga.visor.core.settings.GlassesSettings
 import com.macedonga.visor.core.transport.LeKeeper
 import com.macedonga.visor.phone.PhoneActions
@@ -61,6 +63,19 @@ class EventLog @Inject constructor(@ApplicationContext context: Context) {
         file?.let { synchronized(it) { runCatching { it.appendText("${LocalDate.now()} $line\n") } } }
     }
 
+    /**
+     * Skynet: a line that counts repeats, [text] starting with [prefix]: it takes the place of the count before it
+     * while that is still the newest line, so a run of repeats stays one line.
+     */
+    fun count(prefix: String, text: String) {
+        val line = LocalTime.now().format(TIME) + "  " + text
+        _lines.update { old ->
+            val newest = old.lastOrNull()
+            val kept = if (newest != null && newest.substringAfter("  ").startsWith(prefix)) old.dropLast(1) else old
+            (kept + line).takeLast(LIMIT)
+        }
+    }
+
     fun clear() {
         _lines.value = emptyList()
     }
@@ -68,7 +83,8 @@ class EventLog @Inject constructor(@ApplicationContext context: Context) {
     fun text(): String = _lines.value.joinToString("\n")
 
     private companion object {
-        const val LIMIT = 1000
+        // Skynet: 4000 lines, not Visor's 1000: a day's use has to still be there the morning after.
+        const val LIMIT = 4000
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
     }
 }
@@ -99,6 +115,12 @@ class LogFeed @Inject constructor(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // Skynet: both before init, whose collectors write lines as soon as they start.
+    // Tries to reach glasses that do not answer are counted, not listed: a night of them emptied the log.
+    private val retries = RetryFold()
+    // The charge as it goes, so a log shows where a battery went.
+    private val charge = ChargeTrail()
 
     init {
         scope.launch {
@@ -139,7 +161,13 @@ class LogFeed @Inject constructor(
         ).forEach { (tag, notes) -> scope.launch { notes.collect { add(tag + it) } } }
     }
 
-    private fun add(text: String) = log.add(text)
+    private fun add(text: String) {
+        when (val line = retries.take(text, LocalTime.now().format(CLOCK))) {
+            RetryFold.Line.Keep -> log.add(text)
+            RetryFold.Line.Skip -> Unit
+            is RetryFold.Line.Count -> log.count(RetryFold.COUNT, line.text)
+        }
+    }
 
     private fun describeChange(before: GlassesState, now: GlassesState) {
         val t = now.target
@@ -156,7 +184,10 @@ class LogFeed @Inject constructor(
         val d = now.device
         if (d != null) {
             if (d.hinge != old?.hinge) add("Hinge: ${d.hinge}")
-            d.battery?.let { b -> if (b.charging != old?.battery?.charging) add("Charging: ${b.charging} (${b.percent}%)") }
+            d.battery?.let { b ->
+                if (b.charging != old?.battery?.charging) add("Charging: ${b.charging} (${b.percent}%)")
+                charge.note(b.percent.toInt(), b.charging, System.currentTimeMillis())?.let { line -> add(line) }
+            }
             if (d.deepSleepPending != old?.deepSleepPending || d.inDeepSleep != old?.inDeepSleep) {
                 add("Power: deep sleep pending ${d.deepSleepPending}, in deep sleep ${d.inDeepSleep}")
             }
@@ -164,6 +195,7 @@ class LogFeed @Inject constructor(
     }
 
     private companion object {
+        val CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
         val QUIET = setOf(SVC_ASSISTANT, DataFetcher.SVC, PhoneInternet.SVC, SVC_HN_SCREENCAST)
     }
 }

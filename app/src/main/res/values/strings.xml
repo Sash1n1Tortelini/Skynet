@@ -1325,7 +1325,7 @@
     <string name="meeting_mic_glasses">Glasses</string>
     <string name="meeting_mic_phone">Phone</string>
     <string name="meeting_mic_denied">Skynet needs the microphone permission to record.</string>
-    <string name="meeting_about">Only the microphones, never the camera. If the glasses give no sound, the phone\'s microphone records instead. Nothing is transcribed while it records: when you stop, ElevenLabs writes the transcript and your AI model the notes. You can also say \"Hey Meta, record this meeting\" and \"stop the recording\".</string>
+    <string name="meeting_about">Only the microphones, never the camera. If the glasses give no sound, the phone\'s microphone records instead. Nothing is transcribed while it records: when you stop, ElevenLabs writes the transcript and your AI model the notes. You can also say \"Hey Meta, record this meeting\" and \"stop the recording\". Recording on the glasses\' microphones uses their battery as a phone call does, so a recording ends by itself after 2 hours, when you fold the glasses, or when they are out of reach.</string>
     <string name="meetings_recorded">Recorded</string>
     <string name="meetings_none">No meetings yet.</string>
     <string name="meeting_stage_recording">Recording…</string>

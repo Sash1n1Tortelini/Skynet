@@ -9,6 +9,23 @@ only after the tests pass and only if it is newer than every earlier release (ru
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-15
+
+### Fixed
+- A meeting recording now ends by itself. It had no limit: one that was started and not stopped ran on until the
+  glasses were flat, because recording on the glasses' microphones holds them as a Bluetooth headset in a call,
+  and that uses their battery as a call does. A recording now stops after 2 hours, when the glasses are folded,
+  and when the glasses have been gone as a headset for half a minute (off, flat or out of range; before, the
+  phone then stayed in call audio for good, waiting for them). What was recorded until then is transcribed as
+  usual, and the Meetings page says when a recording ends. Not yet tried on the glasses.
+- The event log survives a night. Glasses that do not answer are tried again every few minutes, six lines a try,
+  and the log holds a fixed number of lines: the log of 15 December held 166 tries from 3 o'clock on and nothing of
+  the evening before, which was what it was needed for. The first failed tries are still listed; after that one
+  line counts them, with the time of the first and the last. The log also holds 4000 lines instead of 1000.
+- The event log follows the glasses' charge: a line each time it has moved 5 points, with how fast ("Battery: 87%,
+  down 8 points in 1 h 20 min (6 an hour)"), and after time away what that time cost. Before, the charge was
+  written only when the glasses connected or a charger changed, which says nothing of where a battery went.
+
 ## [1.10.1] - 2026-12-14
 
 ### Fixed

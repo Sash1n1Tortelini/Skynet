@@ -31,6 +31,7 @@ import com.macedonga.visor.core.connection.GlassesConnection
 import com.macedonga.visor.core.connection.GlassesLink
 import com.macedonga.visor.core.connection.GlassesState
 import com.macedonga.visor.core.connection.GlassesTarget
+import com.macedonga.visor.core.connection.HINGE_CLOSED
 import com.macedonga.visor.core.identity.Diagnosis
 import com.macedonga.visor.core.media.BroadcastPhase
 import com.macedonga.visor.core.media.GlassesConfig
@@ -222,6 +223,13 @@ class GlassesService : Service() {
             media.steadiedOnGlasses = steadiedOnGlasses(glassesSettings)
             media.steadyOnPhone = { steady.on.value }
             media.keepOnGlasses = { keepOnGlasses.on.value }
+            // Skynet: a meeting recorded on the glasses' microphones ends when the glasses are folded. Closed, they are
+            // put away, and a recording left running holds their microphones, as a call does, until they are flat.
+            scope.launch {
+                connection.state.map { it.device?.hinge }.distinctUntilChanged().collect { hinge ->
+                    if (hinge == HINGE_CLOSED && dictaphone.now.value?.mic == MeetingMic.GLASSES) dictaphone.stop("the glasses were folded")
+                }
+            }
             notifications = scope.launch {
                 var shown: Shown? = null
                 combine(connection.state, liveNow(), meetingNow(), outside.glimpse) { state, now, meeting, glimpse ->

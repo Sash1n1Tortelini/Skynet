@@ -13,6 +13,12 @@ object Meeting {
     /** The rate a meeting is recorded at: what the glasses' microphone gives as a Bluetooth headset. */
     const val RATE = 16_000
 
+    /**
+     * The longest one recording runs. The glasses' microphones reach the phone as a Bluetooth headset in a call, which
+     * empties the glasses in a few hours: a recording nobody stops would otherwise run until they are flat.
+     */
+    const val MAX_MS = 2 * 60 * 60_000L
+
     /** Notes are written in Bulgarian for a meeting in Bulgarian, else in English. */
     fun language(detected: String?): String = if (Speech.languageCode(detected) == "bg") "bg" else "en"
 

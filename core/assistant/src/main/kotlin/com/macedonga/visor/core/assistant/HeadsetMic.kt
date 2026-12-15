@@ -114,6 +114,7 @@ suspend fun headsetListen(context: Context, address: String?, onPcm: (ShortArray
             rec.startRecording()
             val chunk = ShortArray(RATE / 10)
             var checked = System.currentTimeMillis()
+            var goneSince = 0L
             var read = 0
             while (read >= 0) {
                 ensureActive()
@@ -121,9 +122,20 @@ suspend fun headsetListen(context: Context, address: String?, onPcm: (ShortArray
                 val onGlasses = rec.routedDevice?.isHeadset() == true
                 // Another user of the call mic, such as a call, can take the route: ask for it back now and then.
                 val now = System.currentTimeMillis()
+                if (onGlasses) goneSince = 0L
                 if (!onGlasses && now - checked > ROUTE_CHECK_MS) {
                     checked = now
-                    am.setCommunicationDevice(glasses)
+                    // Skynet: glasses that are off, flat or out of range are no headset to ask the route back from.
+                    // Waiting on them would hold the phone in call audio for good, so after a while this gives up.
+                    val there = am.availableCommunicationDevices.any { it.isHeadset() && it.address.equals(address, ignoreCase = true) }
+                    if (there) {
+                        goneSince = 0L
+                        am.setCommunicationDevice(glasses)
+                    } else if (goneSince == 0L) {
+                        goneSince = now
+                    } else if (now - goneSince > GONE_MS) {
+                        return@withContext "the glasses are no longer connected as a headset"
+                    }
                 }
                 if (onGlasses && read > 0) onPcm(chunk.copyOf(read))
             }
@@ -150,3 +162,5 @@ private fun peakOf(pcm: ByteArray, n: Int): Int {
 private const val RATE = 16_000
 private const val LIVE_WAIT_MS = 4_000L
 private const val ROUTE_CHECK_MS = 2_000L
+// Skynet: how long the glasses may be gone as a headset before listening to them ends.
+private const val GONE_MS = 30_000L

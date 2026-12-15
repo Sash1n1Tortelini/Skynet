@@ -163,11 +163,11 @@ class Dictaphone(
         }
     }
 
-    /** Ends the recording; its transcript and notes are made next. False when nothing was recording. */
-    fun stop(): Boolean {
+    /** Ends the recording, [why] when not asked to; its transcript and notes are made next. False when nothing was recording. */
+    fun stop(why: String = ""): Boolean {
         val job = synchronized(lock) { recording } ?: return false
         if (!job.isActive) return false
-        say("stopping the recording")
+        say("stopping the recording" + if (why.isEmpty()) "" else ": $why")
         job.cancel()
         return true
     }
@@ -237,16 +237,21 @@ class Dictaphone(
                 if (peak > 0) loud.set(true)
                 _now.update { it?.copy(heard = it.heard || peak > 0, level = peak / 32_768f) }
             }
-            var why = if (wanted == MeetingMic.GLASSES) fromGlasses(onPcm, loud) else null
-            if (why == null) {
-                if (wanted == MeetingMic.GLASSES) say("recording on the phone's microphone instead")
-                used = MeetingMic.PHONE
-                _now.update { it?.copy(mic = MeetingMic.PHONE) }
-                update(id) { it.copy(mic = MeetingMic.PHONE) }
-                why = fromPhone(onPcm)
+            // Skynet: no recording runs past the limit. One nobody stopped would hold the glasses' microphones, as a
+            // call does, until their battery was flat.
+            val why = withTimeoutOrNull(Meeting.MAX_MS) {
+                var ended = if (wanted == MeetingMic.GLASSES) fromGlasses(onPcm, loud) else null
+                if (ended == null) {
+                    if (wanted == MeetingMic.GLASSES) say("recording on the phone's microphone instead")
+                    used = MeetingMic.PHONE
+                    _now.update { it?.copy(mic = MeetingMic.PHONE) }
+                    update(id) { it.copy(mic = MeetingMic.PHONE) }
+                    ended = fromPhone(onPcm)
+                }
+                ended
             }
             // A microphone that gives up ends the recording, as Stop does.
-            say("the microphone stopped: $why")
+            say(if (why != null) "the microphone stopped: $why" else "stopped by itself at the limit of ${Meeting.MAX_MS / 3_600_000} hours")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -705,7 +710,11 @@ internal class MeetingTools(private val dictaphone: Dictaphone) {
         "record_meeting" -> {
             val why = dictaphone.start(delayMs = VOICE_DELAY_MS)
             if (why == null) {
-                ToolResult("Recording starts in a few seconds with the glasses' microphones. It runs until the wearer says stop, or taps Stop on the phone.", false) to
+                ToolResult(
+                    "Recording starts in a few seconds with the glasses' microphones. It runs until the wearer says stop, taps Stop on " +
+                        "the phone or folds the glasses, and ends by itself after ${Meeting.MAX_MS / 3_600_000} hours.",
+                    false,
+                ) to
                     ToolAction("Dictaphone", "Record meeting", true, kind = "record_meeting")
             } else ToolResult("It did not start: $why.", true) to ToolAction("Dictaphone", "Record meeting", false, kind = "record_meeting")
         }
